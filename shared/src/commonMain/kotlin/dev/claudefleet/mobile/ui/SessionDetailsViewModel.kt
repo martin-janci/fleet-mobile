@@ -41,6 +41,12 @@ data class SessionDetailsUiState(
     val cancelling: Long? = null,
     val error: Friendly? = null,
     val nowSeconds: Long = 0,
+    /**
+     * The session's branch: the row's own when a hub sends one, else its
+     * worktree's from `list_host_worktrees` (review w39-1: the hub's session
+     * row has no `branch` key today). Null when neither is known.
+     */
+    val branch: String? = null,
 ) {
     val shownEvents: List<SessionEvent> get() = filterEvents(events, filter)
 }
@@ -69,16 +75,18 @@ internal class SessionDetailsViewModel(
         val tasks: List<FleetTask> = emptyList(),
         val cancelling: Long? = null,
         val error: Friendly? = null,
+        val worktreeBranch: String? = null,
     )
 
     private val local = MutableStateFlow(Local())
 
     val state: StateFlow<SessionDetailsUiState> =
         combine(local, fleet.sessions, fleet.capabilities) { l, rows, caps ->
+            val session = rows.firstOrNull { it.id == sessionId }
             SessionDetailsUiState(
                 open = l.open,
                 loading = l.loading,
-                session = rows.firstOrNull { it.id == sessionId },
+                session = session,
                 historyAvailable = caps.sessionHistory,
                 relatedAvailable = caps.relatedSessions,
                 tasksAvailable = caps.tasks,
@@ -90,6 +98,7 @@ internal class SessionDetailsViewModel(
                 cancelling = l.cancelling,
                 error = l.error,
                 nowSeconds = clock(),
+                branch = session?.branch?.takeIf { it.isNotBlank() } ?: l.worktreeBranch,
             )
         }.stateIn(scope, SharingStarted.Eagerly, SessionDetailsUiState())
 
@@ -145,6 +154,7 @@ internal class SessionDetailsViewModel(
             if (caps.sessionHistory) scope.async { readHistory() } else null,
             if (caps.relatedSessions) scope.async { readRelated() } else null,
             if (caps.tasks) scope.async { readTasks() } else null,
+            if (caps.hostWorktrees) scope.async { readBranch() } else null,
         )
         reads.forEach { it.await() }
         local.update { it.copy(loading = false) }
@@ -164,6 +174,27 @@ internal class SessionDetailsViewModel(
     private suspend fun readTasks() = section {
         val mine = actions.tasks().filter { it.requesterSessionId == sessionId || it.workerSessionId == sessionId }
         local.update { it.copy(tasks = mine) }
+    }
+
+    /**
+     * The session's worktree's branch. Not a section: a failed read leaves the
+     * Branch fact out and puts nothing on the banner.
+     */
+    private suspend fun readBranch() {
+        val row = fleet.sessions.value.firstOrNull { it.id == sessionId } ?: return
+        if (!row.branch.isNullOrBlank()) return
+        val worktreeId = row.worktreeId ?: return
+        val projectId = row.projectId ?: return
+        if (row.hostAlias.isEmpty()) return
+        val branch = try {
+            actions.worktrees(row.hostAlias, projectId)?.worktrees
+                ?.firstOrNull { it.id == worktreeId }?.branch?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        local.update { it.copy(worktreeBranch = branch) }
     }
 
     /** One section's read: a failure goes to the banner and leaves the other sections alone. */
