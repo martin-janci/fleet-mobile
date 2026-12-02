@@ -519,15 +519,61 @@ class ReleaseWorkflowTest {
 
         assertTrue(releasePins.isNotEmpty(), "release.yml must use at least one action")
         for ((action, pin) in releasePins) {
+            // TestFlight's rule: a commit, or a version that equals ci.yml's.
+            val sha = Regex("""^[0-9a-f]{40}$""").matches(pin)
             assertTrue(
-                Regex("""^v?\d+(\.\d+){0,2}$""").matches(pin),
-                "$action must be pinned to a released version, not a branch or a floating tag; found @$pin",
+                sha || Regex("""^v?\d+(\.\d+){0,2}$""").matches(pin),
+                "$action must be pinned to a commit or a released version, not a branch; found @$pin",
             )
             val ciPin = ciPins[action]
-            if (ciPin != null) {
+            if (!sha && ciPin != null) {
                 assertEquals(ciPin, pin, "$action is pinned differently in release.yml than in ci.yml")
             }
         }
+    }
+
+    /**
+     * Review w42-1: a major tag (`@v3`) can be moved, and the two actions
+     * below run in the job that holds the signing key and `contents: write`,
+     * before the keystore is decoded. Only GitHub's own (the `actions` owner) stay on a
+     * version; the checkout leaves no token in `.git/config`.
+     */
+    @Test
+    fun the_signing_job_runs_no_third_party_action_by_a_movable_tag() {
+        for ((action, pin) in usesPins(release)) {
+            if (action.startsWith("actions/")) continue
+            assertTrue(Regex("""^[0-9a-f]{40}$""").matches(pin), "$action@$pin must be a commit SHA")
+        }
+        for (action in listOf("android-actions/setup-android", "gradle/actions/setup-gradle")) {
+            assertTrue(
+                Regex("""uses:\s*${Regex.escape(action)}@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+""").containsMatchIn(release),
+                "$action is pinned to a commit, with its version beside it",
+            )
+        }
+        assertTrue("persist-credentials: false" in release, "checkout must not leave the write token in .git/config")
+        assertTrue("    timeout-minutes: 45" in release)
+    }
+
+    /**
+     * Review w42-4: the contract window is read before anything is built,
+     * with the pattern dev-release.yml's plan uses (a trailing comment on the
+     * line is fine), so a line it cannot read never strands a published APK
+     * without its amendment.
+     */
+    @Test
+    fun the_contract_window_is_read_before_anything_is_published() {
+        val first = stepAt("Validate the tag and derive the version name")
+        assertTrue("contract MIN_HUB_CONTRACT" in first && "contract MAX_HUB_CONTRACT" in first, "read in the first step")
+        val read = release.indexOf("contract MIN_HUB_CONTRACT")
+        assertTrue(read in 0 until release.indexOf("- name: ./gradlew build"), "before the build")
+        assertTrue(read < release.indexOf("gh release create"))
+        assertEquals(1, Regex("""contract\(\) \{""").findAll(release).count(), "one read, not a second one after publishing")
+        val pattern = """const val $1: Int = ([0-9]+).*"""
+        assertTrue(pattern in release, "the plan's pattern: the number, then anything")
+        val plan = Repo.file(".github/workflows/dev-release.yml").readText()
+        assertTrue("""const val MAX_HUB_CONTRACT: Int = ([0-9]+).*""" in plan, "dev-release.yml reads it the same way")
+        val tell = stepAt("Tell claude-fleet")
+        assertTrue("steps.version.outputs.contract_min" in tell && "steps.version.outputs.contract_max" in tell)
     }
 
     /**

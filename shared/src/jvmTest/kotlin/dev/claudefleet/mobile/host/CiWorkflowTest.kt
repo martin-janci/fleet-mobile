@@ -236,4 +236,42 @@ class CiWorkflowTest {
             "the emulator job must run the app's instrumentation tests too",
         )
     }
+
+    /**
+     * Review w42-5: a job without `timeout-minutes` hangs for GitHub's 6 h
+     * default, and dev-release.yml and claude-fleet's release-mobile.sh both
+     * wait on CI's result. Every job in every workflow has one; a job that
+     * calls another workflow cannot carry it, the called job does.
+     */
+    @Test
+    fun every_job_has_a_timeout() {
+        val workflows = java.io.File(Repo.root, ".github/workflows").listFiles { f -> f.extension == "yml" }!!.sortedBy { it.name }
+        assertTrue(workflows.size >= 6, "found ${workflows.map { it.name }}")
+        for (wf in workflows) {
+            val jobs = wf.readText().substringAfter("\njobs:\n", "")
+            assertTrue(jobs.isNotEmpty(), "${wf.name} has no jobs: block")
+            val starts = Regex("""(?m)^  ([A-Za-z0-9_-]+):\s*$""").findAll(jobs).toList()
+            assertTrue(starts.isNotEmpty(), "${wf.name}: no job found")
+            starts.forEachIndexed { n, m ->
+                val body = jobs.substring(m.range.last, starts.getOrNull(n + 1)?.range?.first ?: jobs.length)
+                if (Regex("""(?m)^    uses:""").containsMatchIn(body)) return@forEachIndexed
+                assertTrue(
+                    Regex("""(?m)^    timeout-minutes: \d+\s*$""").containsMatchIn(body),
+                    "${wf.name}: job ${m.groupValues[1]} has no timeout-minutes",
+                )
+            }
+        }
+    }
+
+    /**
+     * Review w42-6: the shipped binary (iosArm64, Release) is linked on every
+     * CI run, not for the first time on the stable tag. The Kotlin/Native
+     * link only, so [ci_builds_ios_for_the_simulator_only_and_unsigned] stands.
+     */
+    @Test
+    fun ci_links_the_release_framework_for_a_device() {
+        val commands = ci.lineSequence().map { it.trim() }.filterNot { it.startsWith("#") }.toList()
+        assertTrue(commands.any { it.startsWith("./gradlew :shared:linkReleaseFrameworkIosArm64") })
+        assertTrue(ci.indexOf("linkReleaseFrameworkIosArm64 --stacktrace") > ci.indexOf("\n  macos:\n"), "on the macOS runner: Linux cannot link it")
+    }
 }
