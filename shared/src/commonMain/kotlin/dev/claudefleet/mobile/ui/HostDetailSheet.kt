@@ -207,7 +207,10 @@ fun HostDetailSheet(state: HostDetailUiState, handlers: HostDetailHandlers, nowS
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
                     )
                 }
-                items(resumable, key = { it.claudeSessionId }) { c ->
+                // By what the hub keeps unique: it removes duplicates by `cwd`,
+                // so one conversation id found under two folders is two rows,
+                // and a repeated key closes the app (review w36-4).
+                items(resumable, key = { "${it.claudeSessionId}:${it.cwd}" }) { c ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,

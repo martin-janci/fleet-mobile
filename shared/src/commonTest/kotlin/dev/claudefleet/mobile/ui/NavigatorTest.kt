@@ -392,6 +392,24 @@ class NavigatorTest {
         assertEquals(Screen.Sessions(), nav.screen.value, "not the task from the other tab")
     }
 
+    /** Review w05-1: a restored screen survives the empty catalog of a cold start; the read one decides. */
+    @Test
+    fun a_restored_task_or_files_screen_waits_for_the_catalog() {
+        val task = Navigator().apply { restore(onSessions().apply { select(Tab.Work); openTask("item:12") }.saved()) }
+        task.served(catalogRead = false, work = false, files = false)
+        assertEquals(Screen.Task("item:12"), task.screen.value)
+        task.served(catalogRead = true, work = true, files = false)
+        assertEquals(Screen.Task("item:12"), task.screen.value)
+        task.served(catalogRead = true, work = false, files = true)
+        assertEquals(Screen.Inbox, task.screen.value)
+
+        val files = Navigator().apply { restore(onSessions().apply { openOverMore(Screen.Files) }.saved()) }
+        files.served(catalogRead = false, work = false, files = false)
+        assertEquals(Screen.Files, files.screen.value)
+        files.served(catalogRead = true, work = true, files = false)
+        assertEquals(Screen.More, files.screen.value)
+    }
+
     /** The hub stopped serving the Work view: a lit Work tab goes back to the first tab; any other tab stays. */
     @Test
     fun losing_the_work_view_leaves_the_work_tab() {

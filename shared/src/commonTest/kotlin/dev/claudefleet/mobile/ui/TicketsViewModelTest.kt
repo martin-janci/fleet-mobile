@@ -374,6 +374,23 @@ class TicketsViewModelTest {
         assertEquals("lookup https://acme.atlassian.net/browse/PAY-9", actions.calls.first())
     }
 
+    /** Review w40-9: a lookup that answers after the sheet closed is not waiting in it on reopening. */
+    @Test
+    fun a_lookup_that_lands_after_the_sheet_closed_shows_nothing() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val actions = FakeWorkActions().apply { lookupAnswer = PAY9; lookupGate = gate }
+        val tickets = vm(WorkFleet(caps = HubCapabilities.of(ToolCatalog(setOf("work")))), actions, backgroundScope, Nav())
+        tickets.onQuery("PAY-9")
+        tickets.search()
+        runCurrent()
+        tickets.close()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(null, tickets.state.value.found)
+        assertEquals(null, tickets.state.value.selected)
+        assertFalse(tickets.state.value.busy)
+    }
+
     /**
      * Words are not a key: they were sent to `lookup` as one and always
      * failed. They search the hub's whole cache, and what the sections
@@ -543,6 +560,12 @@ class TicketsViewModelTest {
         tickets.clearAll()
         runCurrent()
         assertEquals(listOf("My work", "Current sprint", "Recent"), tickets.state.value.sections.map { it.title }, "back to All: Archived is hidden again")
+
+        // Review w40-8: archived elsewhere since; picking Archived again reads it again.
+        actions.ticketsAnswer = mapOf("mine" to emptyList(), "archived" to listOf(archived, PAY7.copy(archivedAt = 200)))
+        tickets.toggleList(TicketList.ARCHIVED)
+        runCurrent()
+        assertEquals(listOf("PAY-9", "PAY-7"), tickets.state.value.sections[0].tickets.map { it.key })
     }
 
     @Test

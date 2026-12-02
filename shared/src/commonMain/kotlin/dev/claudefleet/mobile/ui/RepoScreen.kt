@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -200,16 +201,25 @@ fun RepoBody(
         InlineLoading(waiting = state.loading)
         ErrorBanner(state.error, onDismiss = handlers.onDismissError)
         state.notice?.let { Notice(it, handlers.onDismissNotice) }
+        // The open folder is held above the panes: the list leaves the
+        // composition while a file is on top, and stepping back from it
+        // dropped the Files tab to the repository root (review w40-7).
+        var filesDir by remember(state.tab) { mutableStateOf("") }
+        // Likewise where each list was scrolled to: History 150 commits down
+        // is still there after a look at one of them.
+        val changesScroll = rememberLazyListState()
+        val historyScroll = rememberLazyListState()
+        val filesScroll = remember(state.tab, filesDir) { LazyListState() }
         when (val top = state.top) {
-            is RepoView.Diff -> DiffPane(top.path, top.diff, handlers, openFile = { handlers.onOpenFile(top.path) }, split = split, notes = notes)
+            is RepoView.Diff -> DiffPane(top.path, top.diff, handlers, openFile = if (opensFile(state.changes, top.path)) ({ handlers.onOpenFile(top.path) }) else null, split = split, notes = notes)
             is RepoView.CommitDiff -> DiffPane(top.path, top.diff, handlers, openFile = null, split = split)
             is RepoView.CommitView -> CommitPane(top.hash, top.detail, state, handlers)
             is RepoView.File -> FilePane(top.path, top.content, state, handlers)
             null -> when {
                 state.tabs.isEmpty() -> Quiet("This hub does not serve a session's worktree.")
-                state.tab == RepoTab.Changes -> ChangesList(state.changes, askToCommitLabel(state.session), handlers)
-                state.tab == RepoTab.History -> HistoryList(state, handlers)
-                else -> FilesList(state, handlers)
+                state.tab == RepoTab.Changes -> ChangesList(state.changes, askToCommitLabel(state.session), handlers, changesScroll)
+                state.tab == RepoTab.History -> HistoryList(state, handlers, historyScroll)
+                else -> FilesList(state, handlers, filesDir, filesScroll) { filesDir = it }
             }
         }
     }
@@ -247,7 +257,7 @@ internal fun askToCommitLabel(row: SessionRow?): String = "Ask ${agentName(row)}
 
 /** What changed, not committed then staged, and the one action: ask the agent to commit ([askLabel]). */
 @Composable
-private fun ChangesList(changes: List<ChangedFile>?, askLabel: String, handlers: RepoHandlers) {
+private fun ChangesList(changes: List<ChangedFile>?, askLabel: String, handlers: RepoHandlers, listState: LazyListState) {
     if (changes == null) return
     if (changes.isEmpty()) {
         Quiet("No uncommitted changes.")
@@ -257,7 +267,7 @@ private fun ChangesList(changes: List<ChangedFile>?, askLabel: String, handlers:
     // different promise from what is merely changed.
     val groups = listOf("Not committed" to changes.filter { !it.staged }, "Staged" to changes.filter { it.staged })
         .filter { it.second.isNotEmpty() }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         for ((title, files) in groups) {
             item(key = "group:$title") { GroupTitle("$title ${files.size}") }
             items(files, key = { "${it.status}:${it.path}:${it.staged}" }) { change ->
@@ -380,13 +390,13 @@ internal fun gitStatusWord(letter: String): String = when (letter) {
 }
 
 @Composable
-private fun HistoryList(state: RepoUiState, handlers: RepoHandlers) {
+private fun HistoryList(state: RepoUiState, handlers: RepoHandlers, listState: LazyListState) {
     val log = state.log ?: return
     if (log.isEmpty()) {
         Quiet("No commits.")
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         items(log, key = { it.hash }) { commit -> CommitRow(commit, onClick = { handlers.onOpenCommit(commit.hash) }) }
         if (!state.logEnd) {
             item {
@@ -446,11 +456,10 @@ internal fun folderListing(entries: List<String>, dir: String): List<TreeEntry> 
 }
 
 @Composable
-private fun FilesList(state: RepoUiState, handlers: RepoHandlers) {
+private fun FilesList(state: RepoUiState, handlers: RepoHandlers, dir: String, listState: LazyListState, onDir: (String) -> Unit) {
     val tree = state.tree ?: return
     // Which folder is open: the screen's own place, not the view model's —
     // a read of the tree never moves it.
-    var dir by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = state.query,
@@ -460,7 +469,7 @@ private fun FilesList(state: RepoUiState, handlers: RepoHandlers) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         )
         if (tree.truncated) Quiet("Only part of the tree is listed — find narrows what was sent.")
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             if (state.query.isNotBlank()) {
                 // Find looks everywhere, so its hits are whole paths.
                 items(state.shownEntries, key = { it }) { path ->
@@ -476,7 +485,7 @@ private fun FilesList(state: RepoUiState, handlers: RepoHandlers) {
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                             overflow = TextOverflow.StartEllipsis,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { dir = parent }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onDir(parent) }.padding(horizontal = 16.dp, vertical = 14.dp),
                         )
                     }
                 }
@@ -485,7 +494,7 @@ private fun FilesList(state: RepoUiState, handlers: RepoHandlers) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable { if (entry.folder) dir = entry.path else handlers.onOpenFile(entry.path) }
+                            .clickable { if (entry.folder) onDir(entry.path) else handlers.onOpenFile(entry.path) }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

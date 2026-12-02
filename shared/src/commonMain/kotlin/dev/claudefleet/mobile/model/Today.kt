@@ -292,6 +292,23 @@ fun filterToday(v: TodayView, f: TodayFilters): TodayView {
     )
 }
 
+/**
+ * The view beside the live Waiting list (the Inbox's rows, [live] by session
+ * id), which the sheet draws in place of the digest's Waiting groups. A group
+ * the digest files under Waiting holds every session of its ticket, the
+ * working ones too, and sessions the live list leaves out (not this person's
+ * to answer): those are not dropped with the group but filed by what else
+ * they are, In progress or Stale (review w40-2).
+ */
+fun TodayView.besideLiveWaiting(live: Set<Long>): TodayView {
+    val moved = waiting.mapNotNull { g ->
+        val rest = g.sessions.filter { it.id !in live }.map { it.copy(attention = null) }
+        if (rest.isEmpty()) null else g.copy(sessions = rest)
+    }
+    val (toStale, toProgress) = moved.partition { bucketOf(it.sessions) == TodayBucket.Stale }
+    return copy(waiting = emptyList(), inProgress = inProgress + toProgress, stale = stale + toStale)
+}
+
 /** How many entries a section lists: its tasks (a no-work group counts once), or its shipped lines. */
 fun TodayView.count(s: TodaySection): Int = when (s) {
     TodaySection.Waiting -> waiting.size + missions.size

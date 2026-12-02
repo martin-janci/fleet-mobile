@@ -97,9 +97,10 @@ package dev.claudefleet.mobile.net
  *
  * [MIN_HUB_CONTRACT] does NOT mirror the desktop's minimum. The desktop
  * raised its own to 3 because a pre-3 hub would silently misperform
- * `move_session { when: cancel }` — but this app never calls `move_session`
- * (see `ToolsTheAppMayCallTest`'s `permitted` set), so that hazard does not
- * exist here. The floor stays `0` because an older hub is gated per tool
+ * `move_session { when: cancel }`. This app calls `move_session` too, and
+ * meets that hazard per tool instead: Move is offered only to a hub whose
+ * schema lists `dry_run` and `when` ([HubCapabilities.moveSession], review
+ * w09-8). The floor stays `0` because an older hub is gated per tool
  * rather than refused: each call newer than the oldest hub is made only when
  * that hub's `tools/list` names it ([HubCapabilities]), so what an old hub
  * does serve keeps working. This is the phone's own floor, not a copy of the
