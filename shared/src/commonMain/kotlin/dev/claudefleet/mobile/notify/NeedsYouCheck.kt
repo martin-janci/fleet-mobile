@@ -4,6 +4,7 @@ import dev.claudefleet.mobile.data.AppSession
 import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.model.MyAccess
 import dev.claudefleet.mobile.model.SessionRow
+import dev.claudefleet.mobile.net.HubError
 import dev.claudefleet.mobile.store.Prefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -66,6 +67,9 @@ fun Prefs.keepSeenForHub(hub: String): Boolean {
     if (was == hub) return false
     putStringList(SEEN_HUB, listOf(hub))
     if (was == null) return false
+    // The old hub's matrix and quiet hours are not this hub's: a token that
+    // may not read `get_settings` here would keep them for good (review w41-3).
+    putStringList(FLEET_NOTIFY_PREF, emptyList())
     putStringList(NEEDS_YOU_SEEN, emptyList())
     putStringList(ROUTINE_FAILED_SEEN, emptyList())
     putStringList(MISSION_WAIT_SEEN, emptyList())
@@ -110,12 +114,15 @@ class NeedsYouCheck(
         session.credentials()?.hub?.let { hub -> if (prefs.keepSeenForHub(hub)) poster.withdrawAll() }
         // The fleet's matrix and quiet hours as the hub has them now, not as
         // the app last read them while it was open (reviews w11-4, w13-1). A
-        // hub or token without `get_settings`, or a failed read, keeps the
-        // last ones.
+        // read that timed out or never arrived keeps the last ones; one the
+        // hub refused (no `get_settings` for this token, an org-bound
+        // device) leaves none, so another pairing's cannot linger (w41-3).
         try {
             withTimeoutOrNull(timeout) { session.withClient { it.settingValues() } }?.let(prefs::writeFleetNotify)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: HubError.Tool) {
+            prefs.writeFleetNotify(emptyMap())
         } catch (_: Exception) {
         }
         sessions(rows)

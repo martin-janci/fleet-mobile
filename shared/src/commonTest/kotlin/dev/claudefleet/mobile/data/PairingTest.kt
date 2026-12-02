@@ -12,6 +12,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import dev.claudefleet.mobile.ui.explain
@@ -74,7 +76,8 @@ private fun session(
     val engine = MockEngine { request ->
         calls.requests += request
         val (body, status) = handler(request)
-        respond(body, status, jsonHeaders)
+        // The hub's liveness answer, wherever the handler said 200 (w41-2).
+        if (request.url.encodedPath == "/healthz" && status == HttpStatusCode.OK) respond("fleet-hub ok\n", status) else respond(body, status, jsonHeaders)
     }
     return Triple(AppSession(secrets, HttpClient(engine)), calls, secrets)
 }
@@ -262,6 +265,65 @@ class AppSessionTest {
     }
 
     /** Review w18-2: the mode the hub's tool list shows replaces the one stored at pairing. */
+    /**
+     * Review w41-2: only the hub's own liveness answer keeps the echo. An auth
+     * proxy's 401, a sign-in page or a router's 404 at that name is another
+     * server, and the token is not stored for it.
+     */
+    @Test
+    fun an_echo_where_something_else_answers_loses_to_the_base_that_worked() = runTest {
+        for (status in listOf(HttpStatusCode.Unauthorized, HttpStatusCode.NotFound)) {
+            val (app, _, secrets) = session { request ->
+                if (request.url.encodedPath == "/healthz") "<html>Sign in</html>" to status
+                else pairOk(hub = "https://hub.company.example") to HttpStatusCode.OK
+            }
+            app.pair("http://192.168.1.20:8899/pair#$CODE")
+            assertEquals("http://192.168.1.20:8899", secrets.read()?.hub, "a $status is not the hub")
+            assertEquals("https://hub.company.example", app.unreachedEcho)
+        }
+        // A 200 that is not the hub's body: a sign-in page after a redirect.
+        val store = FakeSecrets()
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/healthz") respond("<html>Sign in</html>", HttpStatusCode.OK)
+            else respond(pairOk(hub = "https://hub.company.example"), HttpStatusCode.OK, jsonHeaders)
+        }
+        val app = AppSession(store, HttpClient(engine))
+        app.pair("http://192.168.1.20:8899/pair#$CODE")
+        assertEquals("http://192.168.1.20:8899", store.read()?.hub)
+    }
+
+    /**
+     * Review w41-1: what was just paired is published before the state turns
+     * Paired, so the Paired screen does not depend on the Pair screen still
+     * being there to report it; Continue, a forget and a revoke clear it.
+     */
+    @Test
+    fun what_was_just_paired_is_there_when_the_state_turns_paired() = runTest {
+        val (app, _, _) = session { pairOk(name = "pixel") to HttpStatusCode.OK }
+        assertNull(app.justPaired.value)
+        val seen = mutableListOf<String?>()
+        val watch = launch(UnconfinedTestDispatcher(testScheduler)) {
+            app.state.collect { if (it is AuthState.Paired) seen += app.justPaired.value?.name }
+        }
+        app.pair("$BASE/pair#$CODE")
+        assertEquals(listOf<String?>("pixel"), seen)
+        app.pairedSeen()
+        assertNull(app.justPaired.value)
+        assertTrue(app.state.value is AuthState.Paired, "Continue does not unpair")
+
+        app.pair("$BASE/pair#$CODE")
+        app.forget()
+        assertNull(app.justPaired.value)
+        app.pair("$BASE/pair#$CODE")
+        app.revoke()
+        assertNull(app.justPaired.value)
+        watch.cancel()
+        // A cold start with a stored credential goes straight in.
+        val (cold, _, _) = session(secrets = FakeSecrets(Credentials(BASE, "tok", "phone", "full"))) { "" to HttpStatusCode.OK }
+        cold.restore()
+        assertNull(cold.justPaired.value)
+    }
+
     @Test
     fun a_mode_the_hub_changed_since_pairing_is_kept() = runTest {
         val held = Credentials(BASE, "tok-secret-value", "phone", "readonly")
@@ -377,6 +439,37 @@ class AppSessionTest {
             app.pair("https://10.0.0.4:8899/pair#$CODE")
             assertEquals(echo, secrets.read()?.hub, "$echo should have won")
         }
+    }
+
+    /**
+     * Review w41-6: plain http to a public-looking name is refused on purpose,
+     * and says so; it is not reported as a missing address, a bad code or
+     * "not a hub address". Nothing is sent.
+     */
+    @Test
+    fun a_refused_plain_http_address_says_why() = runTest {
+        val calls = Calls()
+        val (app, _, _) = session(calls = calls) { pairOk() to HttpStatusCode.OK }
+        val public = "http://box.tailnet.ts.net:8899"
+        assertTrue(refusesCleartext(public))
+        assertFalse(refusesCleartext("http://192.168.1.20:8899"))
+        assertFalse(refusesCleartext("https://box.tailnet.ts.net"))
+        assertFalse(refusesCleartext("http://user@box.tailnet.ts.net"), "not an address at all: the other message")
+
+        val typed = assertFailsWith<NotAPairingCode> { app.pair(CODE, public) }
+        assertEquals(CLEARTEXT_REFUSED, typed.message)
+        val scanned = assertFailsWith<NotAPairingCode> { app.pair("$public/pair#$CODE") }
+        assertContains(scanned.message!!, CLEARTEXT_REFUSED)
+        assertFalse(CODE in scanned.message!! || "box.tailnet" in scanned.message!!, "no part of the input")
+        assertEquals(NotAPairingCode.NO_HUB, assertFailsWith<NotAPairingCode> { app.pair(CODE, "not an address") }.message)
+        assertTrue(calls.requests.isEmpty())
+
+        val (paired, _, _) = session(secrets = FakeSecrets(Credentials(BASE, "tok", "phone", "full")), calls = calls) { "" to HttpStatusCode.OK }
+        paired.restore()
+        val moved = assertFailsWith<HubMoveRefused> { paired.moveHub(public) }
+        assertContains(moved.message!!, CLEARTEXT_REFUSED)
+        assertEquals(HubMoveRefused.NOT_AN_ADDRESS, assertFailsWith<HubMoveRefused> { paired.moveHub("ftp://x") }.message)
+        assertTrue(calls.requests.isEmpty())
     }
 
     /** A spent, unknown or expired code: one answer for all three, and nothing stored. */

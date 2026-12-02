@@ -384,10 +384,12 @@ class HubClient(
 
     /**
      * Whether a hub answers at this base from where the phone is now: one
-     * `GET /healthz`, no credential, [timeoutMs] at most. Any answer below
-     * 500 is a yes (the question is the route to it, not its health); no
-     * answer, or a proxy's 5xx, is a no. For choosing between two addresses
-     * of one hub after pairing (review w18-8).
+     * `GET /healthz`, no credential, [timeoutMs] at most. Only the hub's own
+     * answer is a yes: 200 with its fixed liveness body ([HEALTHZ_BODY]). A
+     * proxy's 401, a redirect to a sign-in page or a router's 404 is another
+     * server at that name, and the token must not be stored for it (review
+     * w41-2). For choosing between two addresses of one hub after pairing
+     * (review w18-8).
      */
     suspend fun reachable(timeoutMs: Long = 5_000): Boolean = try {
         // The request's own deadline, as [send] sets one: the client's
@@ -396,7 +398,8 @@ class HubClient(
             timeout { requestTimeoutMillis = timeoutMs }
             FleetClient.header?.let { header(CLIENT_HEADER, it) }
         }
-        response.status.value < 500
+        // Bounded: whatever answers here is not yet known to be the hub.
+        response.status.value == 200 && response.textWithin(HEALTHZ_BODY.length + 16).trim() == HEALTHZ_BODY
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -3281,6 +3284,9 @@ private const val WORK_SEARCH_LIMIT = 50
 
 /** Hits of one `search`: a screenful and a little more. */
 private const val SEARCH_LIMIT = 20
+
+/** What the hub's `GET /healthz` answers, trimmed (claude-fleet `mcp/mod.rs` `HEALTHZ_BODY`). */
+internal const val HEALTHZ_BODY = "fleet-hub ok"
 
 internal const val HUB_CALL_TIMEOUT_MS = 45_000L
 

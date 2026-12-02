@@ -66,6 +66,20 @@ class EscalationLater(private val prefs: Prefs? = null, private val now: () -> L
         if (kept.size != entries.size) save(kept)
     }
 
+    /**
+     * The Later list belongs to the hub at [hubUrl]; another hub drops the
+     * last one's (review w41-4). Its keys are session ids and host aliases
+     * (`local`), which another hub reuses for other sessions and hosts. A
+     * list kept before a hub was recorded is taken to be the current hub's.
+     */
+    fun forHub(hubUrl: String) {
+        val p = prefs ?: return
+        val was = p.getStringList(HUB_KEY).firstOrNull()
+        if (was == hubUrl) return
+        p.putStringList(HUB_KEY, listOf(hubUrl))
+        if (was != null && entries.isNotEmpty()) save(emptyList())
+    }
+
     private val fleet = MutableStateFlow(prefs?.getStringList(SCOPE_KEY)?.firstOrNull() == "fleet")
 
     /**
@@ -89,6 +103,7 @@ class EscalationLater(private val prefs: Prefs? = null, private val now: () -> L
     companion object {
         const val KEY = "control_escalations_later"
         const val SCOPE_KEY = "control_escalations_scope"
+        const val HUB_KEY = "control_escalations_hub"
     }
 }
 

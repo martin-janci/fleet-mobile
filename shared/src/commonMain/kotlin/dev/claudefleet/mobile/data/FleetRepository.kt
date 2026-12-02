@@ -715,7 +715,15 @@ class FleetRepository(
                     }
                 }
             }
-            if (HubCapabilities.GET_SETTINGS in caps.tools) readFleetSettingsSoon()
+            if (HubCapabilities.GET_SETTINGS in caps.tools) {
+                readFleetSettingsSoon()
+            } else if (catalogAnswered) {
+                // The hub answered and this token has no `get_settings` (an
+                // org-bound device, an older hub): no matrix is this hub's,
+                // so one read under another pairing is dropped (review w41-3).
+                settingsRead?.cancel()
+                onFleetSettings(emptyMap())
+            }
             myWorkRead?.cancel()
             // Three independent reads, side by side rather than one after
             // another: on a resume they are round trips before the account

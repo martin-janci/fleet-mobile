@@ -186,8 +186,12 @@ class AppLifecycleTest {
     /** A tap parked while unpaired is dropped by the next pair: its id names a session of the old pairing (r09 F7). */
     @Test
     fun a_new_pair_forgets_a_parked_notification_tap() {
-        val pair = app.substringAfter("FirstRun.Pair -> PairRoute(container) {", "").substringBefore("}")
+        // Read from the session's `justPaired` in the Paired branch, not
+        // reported by the Pair screen, which has left by then (review w41-1).
+        val pair = app.substringAfter("LaunchedEffect(paired != null) {", "").substringBefore("}")
         assertTrue("container.dropOpenRequests()" in pair)
+        assertTrue("fleetCheck = true" in pair)
+        assertTrue("container.session.justPaired.collectAsState()" in app.substringAfter("is AuthState.Paired -> {").substringBefore("PairedScreen("))
         val drop = app.substringAfter("fun dropOpenRequests()", "").substringBefore("\n    }")
         assertTrue("_openSession.value = null" in drop && "_questionFocus.value = null" in drop)
     }

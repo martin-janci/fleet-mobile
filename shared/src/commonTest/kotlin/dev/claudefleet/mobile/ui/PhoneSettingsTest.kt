@@ -10,6 +10,7 @@ import dev.claudefleet.mobile.ui.theme.OrbitAccent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PhoneSettingsTest {
@@ -135,6 +136,17 @@ class PhoneSettingsTest {
     fun quiet_hours_on_this_phone_say_what_they_hold_back_and_reach_the_service() {
         assertEquals("Off. The fleet's own quiet hours still apply.", quietLine(PhoneQuiet()))
         assertEquals("22:00 – 07:00 · nothing comes through", quietLine(PhoneQuiet(PhoneQuiet.NIGHT)))
+        // Review w41-7: an end is kept when the field is left, not per
+        // keystroke, and one equal to the other end is marked, not dropped.
+        val (from, until) = PhoneQuiet.NIGHT
+        assertEquals(23 * 60, clockFieldCommit("23:00", from, until))
+        assertNull(clockFieldCommit("22:00", from, until), "unchanged: nothing to save")
+        assertNull(clockFieldCommit("2:", from, until), "half typed")
+        assertNull(clockFieldCommit("07:00", from, until), "the other end")
+        assertEquals("Start and end are the same", clockFieldError("07:00", until))
+        assertEquals("Start and end are the same", clockFieldError("7:00", until))
+        assertNull(clockFieldError("23:00", until))
+        assertEquals("A time, like 22:00", clockFieldError("032:00", until))
         assertEquals("22:00 – 07:00 · Needs you still comes through", quietLine(PhoneQuiet(PhoneQuiet.NIGHT, needsYouThrough = true)))
         val prefs = FakePrefs()
         val phone = PhoneSettings(prefs)

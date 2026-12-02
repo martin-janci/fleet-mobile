@@ -81,7 +81,7 @@ data class FleetNotify(
     }
 }
 
-private const val FLEET_NOTIFY_PREF = "fleet.notify"
+internal const val FLEET_NOTIFY_PREF = "fleet.notify"
 
 /** The last matrix read from the hub, or null: then only This phone's switches decide. */
 fun Prefs.fleetNotify(): FleetNotify? {

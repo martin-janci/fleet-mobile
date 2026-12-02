@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -566,9 +567,11 @@ internal fun quietLine(q: PhoneQuiet): String {
 
 /**
  * This phone's quiet hours: a switch, the two ends as times, and whether a
- * session waiting on you still comes through. Each end is kept as soon as it
- * reads as a time; what does not stays in the field, marked, and changes
- * nothing.
+ * session waiting on you still comes through. Each end is kept when the
+ * field is left (or Done is pressed) and reads as a time other than the other
+ * end; what does not stays in the field, marked, and changes nothing. Not per
+ * keystroke: "22:00" on its way to "23:00" passes through "2:00", which was
+ * saved and rewritten under the cursor (review w41-7).
  */
 @Composable
 private fun QuietHours(quiet: PhoneQuiet, enabled: Boolean, onSet: (PhoneQuiet) -> Unit) {
@@ -587,11 +590,11 @@ private fun QuietHours(quiet: PhoneQuiet, enabled: Boolean, onSet: (PhoneQuiet) 
         modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ClockField("From", range.first, enabled, Modifier.weight(1f)) { from ->
-            if (from != range.second) onSet(quiet.copy(range = from to range.second))
+        ClockField("From", range.first, other = range.second, enabled, Modifier.weight(1f)) { from ->
+            onSet(quiet.copy(range = from to range.second))
         }
-        ClockField("Until", range.second, enabled, Modifier.weight(1f)) { until ->
-            if (until != range.first) onSet(quiet.copy(range = range.first to until))
+        ClockField("Until", range.second, other = range.first, enabled, Modifier.weight(1f)) { until ->
+            onSet(quiet.copy(range = range.first to until))
         }
     }
     SwitchRow(
@@ -610,22 +613,49 @@ private fun QuietHours(quiet: PhoneQuiet, enabled: Boolean, onSet: (PhoneQuiet) 
     )
 }
 
-/** One end of quiet hours, typed as "22:00". */
+/** What is wrong with one end of quiet hours as typed, against the [other] end; null when it can be kept. */
+internal fun clockFieldError(text: String, other: Int): String? = when (parseClock(text)) {
+    null -> "A time, like 22:00"
+    other -> "Start and end are the same"
+    else -> null
+}
+
+/** The minute a typed end is kept as when its field is left: null keeps what was ([clockFieldError], or no change). */
+internal fun clockFieldCommit(text: String, minute: Int, other: Int): Int? =
+    parseClock(text)?.takeIf { clockFieldError(text, other) == null && it != minute }
+
+/** One end of quiet hours, typed as "22:00", kept on leaving the field or Done. */
 @Composable
-private fun ClockField(label: String, minute: Int, enabled: Boolean, modifier: Modifier, onTime: (Int) -> Unit) {
+private fun ClockField(label: String, minute: Int, other: Int, enabled: Boolean, modifier: Modifier, onTime: (Int) -> Unit) {
     var text by remember(minute) { mutableStateOf(clockText(minute)) }
+    var focused by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val commit: () -> Unit = {
+        val kept = clockFieldCommit(text, minute, other)
+        if (kept != null) {
+            onTime(kept)
+        } else if (parseClock(text) == minute) {
+            text = clockText(minute)
+        }
+    }
+    // Leaving the screen with the field still focused keeps a finished time too.
+    val latest by androidx.compose.runtime.rememberUpdatedState(commit)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (focused) latest() } }
+    val error = clockFieldError(text, other)
     OutlinedTextField(
         value = text,
-        onValueChange = { v ->
-            text = v
-            parseClock(v)?.let(onTime)
-        },
+        onValueChange = { text = it },
         singleLine = true,
         enabled = enabled,
         label = { Text(label) },
-        isError = parseClock(text) == null,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = modifier,
+        isError = error != null,
+        supportingText = if (error != null && parseClock(text) != null) ({ Text(error) }) else null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focus.clearFocus() }),
+        modifier = modifier.onFocusChanged { f ->
+            if (focused && !f.isFocused) commit()
+            focused = f.isFocused
+        },
     )
 }
 

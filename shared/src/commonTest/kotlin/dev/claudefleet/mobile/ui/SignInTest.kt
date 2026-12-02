@@ -49,6 +49,8 @@ private class SignInFleet(caps: HubCapabilities) : FleetState {
 private class FakeSignIn : SignInActions {
     val calls = mutableListOf<String>()
     var refuseStart: Throwable? = null
+    /** `start_login` holds until this completes, when set: the hub is still opening the pane. */
+    var startGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     /** What each `login_status` answers, in turn; the last one repeats. */
     var statuses = mutableListOf(LoginStatus(command = "claude /login"))
 
@@ -56,6 +58,7 @@ private class FakeSignIn : SignInActions {
 
     override suspend fun start(target: LoginTarget) {
         calls += "start ${who(target)}"
+        startGate?.await()
         refuseStart?.let { throw it }
     }
 
@@ -154,6 +157,47 @@ class SignInTest {
         runCurrent()
         assertEquals("end htz/work", actions.calls.last())
         assertNull(vm.state.value.target)
+    }
+
+    /**
+     * Review w41-5: Cancel (or another login's sheet) while `start_login` is
+     * still in flight. The hub opens the pane anyway, so it is closed when
+     * the call returns; left open, the next Sign in again reuses it with a
+     * link that is long dead.
+     */
+    @Test
+    fun a_pane_opened_after_cancel_is_closed_when_the_start_returns() = runTest {
+        val actions = FakeSignIn().apply { startGate = kotlinx.coroutines.CompletableDeferred() }
+        val vm = SignInViewModel(SignInFleet(WITH_SIGN_IN), actions, backgroundScope, canWrite = true)
+        runCurrent()
+
+        vm.open(WORK)
+        runCurrent()
+        assertTrue(vm.state.value.starting)
+        vm.finish()
+        runCurrent()
+        assertEquals(listOf("start htz/work"), actions.calls, "nothing to end yet: the pane is not known to be open")
+
+        actions.startGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("start htz/work", "end htz/work"), actions.calls)
+        assertNull(vm.state.value.target)
+        assertFalse(vm.state.value.started)
+
+        // Another login opened meanwhile: the first one's pane is closed, the second is polled.
+        val other = LoginTarget("htz", "home")
+        actions.calls.clear()
+        actions.startGate = kotlinx.coroutines.CompletableDeferred()
+        vm.open(WORK)
+        runCurrent()
+        vm.open(other)
+        runCurrent()
+        actions.startGate!!.complete(Unit)
+        runCurrent()
+        assertTrue("end htz/work" in actions.calls)
+        assertFalse("end htz/home" in actions.calls)
+        assertEquals(other, vm.state.value.target)
+        assertTrue(vm.state.value.started)
     }
 
     @Test

@@ -173,6 +173,24 @@ class QuickReplies(
         prefs.putStringList(HISTORY_KEY, updated)
     }
 
+    /**
+     * The chip cache and the history belong to the hub at [hubUrl]; another
+     * hub drops the last one's (review w41-4). The cached row is what an edit
+     * is made on, so hub A's chips shown under hub B could be saved over hub
+     * B's list, and what was typed to one fleet's sessions is not offered in
+     * another's composer. What was kept before a hub was recorded is taken to
+     * be the current hub's, as `DraftMemory.forHub` takes its drafts.
+     */
+    fun forHub(hubUrl: String) {
+        val was = prefs.getStringList(HUB_KEY).firstOrNull()
+        if (was == hubUrl) return
+        prefs.putStringList(HUB_KEY, listOf(hubUrl))
+        if (was == null) return
+        _chips.value = emptyList()
+        prefs.putStringList(CHIPS_KEY, emptyList())
+        prefs.putStringList(HISTORY_KEY, emptyList())
+    }
+
     companion object {
         const val HISTORY_CAP = 20
 
@@ -182,5 +200,6 @@ class QuickReplies(
          */
         private const val CHIPS_KEY = "quick_reply_chips"
         private const val HISTORY_KEY = "draft_history"
+        private const val HUB_KEY = "quick_reply_hub"
     }
 }

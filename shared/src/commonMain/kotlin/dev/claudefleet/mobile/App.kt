@@ -849,6 +849,9 @@ class AppContainer(
         noteDrafts.forHub(credentials.hub)
         planSettled.forHub(credentials.hub)
         taskCommentDrafts.forHub(credentials.hub)
+        // So are its chip cache, composer history and Later list (review w41-4).
+        quickReplies.forHub(credentials.hub)
+        escalationLater.forHub(credentials.hub)
         return FleetRepository(
             client = HubClient(http, credentials.hub, credentials.token),
             events = HubEventStream(http, credentials.hub, credentials.token),
@@ -936,7 +939,10 @@ fun App(container: AppContainer) {
                 // the confirmation can be read rather than flashed past. Null on
                 // a cold start with a stored credential, which is why that case
                 // goes straight in.
-                var justPaired by remember(container) { mutableStateOf<PairedHub?>(null) }
+                // Read from the session, in the Paired branch below: it is set
+                // before the state turns Paired, and `PairRoute` has left the
+                // composition by the frame that could have reported it (review
+                // w41-1).
                 // The first look at the fleet after a pair (14.11): the Hex
                 // field until the first connection lands. Not on a cold start.
                 var fleetCheck by remember(container) { mutableStateOf(false) }
@@ -951,7 +957,6 @@ fun App(container: AppContainer) {
                         // recomposition the moment someone makes it conditional,
                         // and it costs nothing to say it in an effect instead.
                         LaunchedEffect(state) {
-                            justPaired = null
                             fleetCheck = false
                             // Forgotten or revoked: the alerts still up name the
                             // old fleet's ids, which a next pairing reads as its
@@ -982,13 +987,7 @@ fun App(container: AppContainer) {
                         when (firstRun) {
                             FirstRun.Welcome -> WelcomeScreen(onPair = toPair, onNoHub = { firstRun = FirstRun.NoHub })
                             FirstRun.NoHub -> NoHubScreen(onBack = { firstRun = FirstRun.Welcome }, onPair = toPair, onShare = share)
-                            FirstRun.Pair -> PairRoute(container) {
-                                // A notification tapped while unpaired names a
-                                // session of the old pairing (review r09 F7).
-                                container.dropOpenRequests()
-                                justPaired = it
-                                fleetCheck = true
-                            }
+                            FirstRun.Pair -> PairRoute(container)
                         }
                     }
                     is AuthState.Paired -> {
@@ -997,9 +996,20 @@ fun App(container: AppContainer) {
                         // appears (a revoke, Forget this hub): it would fill
                         // in someone else's hub there (review w18-7).
                         LaunchedEffect(Unit) { container.pairLink.collect { if (it != null) container.consumePairLink() } }
-                        val paired = justPaired
+                        // Collected here, so the first Paired frame starts from
+                        // the flow's value and waits on no other collector.
+                        val justPaired by container.session.justPaired.collectAsState()
+                        val paired = justPaired?.let { PairedHub(it.hub, it.name, it.mode) }
+                        LaunchedEffect(paired != null) {
+                            if (paired != null) {
+                                // A notification tapped while unpaired names a
+                                // session of the old pairing (review r09 F7).
+                                container.dropOpenRequests()
+                                fleetCheck = true
+                            }
+                        }
                         if (paired != null) {
-                            PairedScreen(paired, onContinue = { justPaired = null }, notifier = container.notifier, unreached = container.session.unreachedEcho)
+                            PairedScreen(paired, onContinue = container.session::pairedSeen, notifier = container.notifier, unreached = container.session.unreachedEcho)
                         } else {
                             FleetRoute(container, state.credentials, fleetCheck = fleetCheck, onFleetCheckDone = { fleetCheck = false })
                             // This phone's lock (redesign 14.11): over the fleet
@@ -1071,17 +1081,13 @@ private const val RETRY_WAIT_MS = 30_000L
 private fun rememberWorkScope(): CoroutineScope = rememberCoroutineScope { Dispatchers.Default }
 
 @Composable
-private fun PairRoute(container: AppContainer, onPaired: (PairedHub) -> Unit) {
+private fun PairRoute(container: AppContainer) {
     val scope = rememberWorkScope()
     val vm = remember(container, scope) {
         PairViewModel(container.session, scope, cameraAvailable = qrScannerSupported(), sso = container.sso)
     }
     val uriHandler = LocalUriHandler.current
     val state by vm.state.collectAsState()
-
-    // The view model publishes `paired` a beat before `AuthState` reaches this
-    // composable; reporting it here is what lets the confirmation name the hub.
-    LaunchedEffect(state.paired) { state.paired?.let(onPaired) }
 
     // A `claudefleet:` link, if one is waiting. Keyed on the flow's value so a
     // link delivered while this screen is already up is picked up too, not only
