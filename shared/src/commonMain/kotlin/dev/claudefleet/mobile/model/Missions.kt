@@ -376,6 +376,7 @@ private const val BUDGET_BRAKE = "paused: the workers spent"
 
 /** A whole dollar, in micro-USD. */
 private const val DOLLAR = 1_000_000L
+private const val CENT = 10_000L
 
 /**
  * The spend ask a mission waits on, or null. All of: a paused mission, a live
@@ -398,13 +399,16 @@ fun spendAsk(detail: MissionDetail): SpendAsk? {
     val runs = plan.steps.count { it.kind == "run" || it.kind == "retry" }.coerceAtLeast(1)
     val raw = plan.runEstimate?.micros?.takeIf { it > 0 }?.let { it * runs } ?: (budget / 4)
     val more = ((raw + DOLLAR - 1) / DOLLAR).coerceAtLeast(1) * DOLLAR
+    // Up to a whole cent: the grant is signed in cents, and the limit the
+    // sheet promises is the one it signs (review w47-5).
+    val base = (maxOf(budget, spent) + CENT - 1) / CENT * CENT
     return SpendAsk(
         missionId = m.id,
         cardId = card.id,
         spentMicros = spent,
         budgetMicros = budget,
         moreMicros = more,
-        newLimitMicros = maxOf(budget, spent) + more,
+        newLimitMicros = base + more,
         why = card.payload.question()?.removePrefix("paused: ")?.replaceFirstChar { it.uppercase() } ?: "",
         askedAt = card.createdAt,
         grant = grant,

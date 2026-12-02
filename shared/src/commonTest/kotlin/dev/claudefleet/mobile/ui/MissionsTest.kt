@@ -745,6 +745,10 @@ class MissionsTest {
         assertEquals(8_000_000, ask.moreMicros, "two runs at about \$3.60, rounded up to a dollar")
         assertEquals(39_800_000, ask.newLimitMicros, "over the budget already: the new limit starts from what was spent")
         assertEquals("The workers spent \$31.80 of the grant's \$30.00", ask.why)
+        // Half a cent over: the limit said is the one signed in cents (review w47-5).
+        val odd = spendAsk(braked.copy(plan = braked.plan!!.copy(costMicros = 31_805_000)))!!
+        assertEquals(39_810_000, odd.newLimitMicros)
+        assertEquals(0, odd.newLimitMicros % 10_000)
         assertEquals(5, grantHoursLeft(ask.grant, nowSeconds = 1_000))
         // No brake card, a running mission or no budget: no ask.
         assertNull(spendAsk(braked.copy(plan = braked.plan!!.copy(cards = emptyList()))))

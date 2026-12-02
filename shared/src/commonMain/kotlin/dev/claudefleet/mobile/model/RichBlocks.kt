@@ -1189,7 +1189,10 @@ fun formatResultCell(ty: String, v: JsonElement?, now: Long): String {
             "$" + if (usd >= 100) fixed(usd, 0) else fixed(usd, 2)
         }
         ty == "tokens" && n != null -> when {
-            n >= 1_000_000 -> fixed(n / 1_000_000, 1) + "M"
+            // A unit steps up where its rounded figure would read 1000
+            // ("1000.0k"), as `compactCount` does (review w47-6).
+            n >= 999_950_000 -> fixed(n / 1_000_000_000, 1) + "B"
+            n >= 999_950 -> fixed(n / 1_000_000, 1) + "M"
             n >= 1_000 -> fixed(n / 1_000, 1) + "k"
             else -> plain(n)
         }

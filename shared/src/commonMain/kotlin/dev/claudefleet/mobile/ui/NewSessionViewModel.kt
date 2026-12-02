@@ -15,6 +15,7 @@ import dev.claudefleet.mobile.model.HostLogin
 import dev.claudefleet.mobile.model.loginLabel
 import dev.claudefleet.mobile.model.freestLogin
 import dev.claudefleet.mobile.model.AccountBlocks
+import dev.claudefleet.mobile.model.orgForNewSession
 import dev.claudefleet.mobile.model.orgOfProject
 import dev.claudefleet.mobile.model.roomText
 import dev.claudefleet.mobile.model.NO_START_STEPS
@@ -909,10 +910,12 @@ class NewSessionViewModel(
         val pauseAt = headroom?.pauseAtPct ?: 100.0
         // The accounts the chosen project forbids, itself or through its org
         // (the desktop's `forbiddenHere`): shown, never the default, never sent.
-        // The hub's refusal counts the org the HOST is filed under as well.
+        // The hub's refusal counts the org a session started on this host
+        // would be filed under as well (`project_orgs_on`): a host-bound rule,
+        // and the host's own org only when no rule places it (review w43-4).
         val forbidden = chosen?.let {
             forbiddenAccounts(work.accountBlocks, it.id, work.orgs.orgOfProject(it)) +
-                forbiddenAccounts(work.accountBlocks, it.id, host?.let(work.orgs.hostOrg::get))
+                forbiddenAccounts(work.accountBlocks, it.id, host?.let { h -> work.orgs.orgForNewSession(it, h) })
         }.orEmpty()
         val logins = headroom?.logins.orEmpty().map { accountChoice(it, pauseAt, names, it.accountUuid in forbidden) }
         // Unpicked, the row shows the login the start will use: the signed-in

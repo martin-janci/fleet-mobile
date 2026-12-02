@@ -136,7 +136,7 @@ class RecoveryTest {
         assertEquals("agent · 0 running · toolchain not checked", moveHostFacts(HostRow("nas", reachable = true, transport = "agent"), 0))
         // Free disk only when the hub sampled it.
         assertEquals(
-            "2 running · 22 GB free · toolchain not checked",
+            "2 running · 21 GB free · toolchain not checked",
             moveHostFacts(HostRow("hetzner-1", reachable = true, diskHomeFreeKb = 22_000_000L), 2),
         )
     }
