@@ -84,6 +84,36 @@ class TheIosHostInfoPlistTest {
     }
 
     /**
+     * Review w38-6: the app calls required-reason APIs (`NSUserDefaults`, and
+     * the Kotlin/Native runtime's boot time and file timestamps), so it ships
+     * a privacy manifest, in the target's resources: without one every upload
+     * draws ITMS-91053 and the build is not accepted for review.
+     */
+    @Test
+    fun the_privacy_manifest_ships_with_the_app() {
+        val manifest = Repo.file("iosApp/iosApp/PrivacyInfo.xcprivacy").readText()
+        for (reason in listOf("NSPrivacyAccessedAPICategoryUserDefaults" to "CA92.1", "NSPrivacyAccessedAPICategorySystemBootTime" to "35F9.1", "NSPrivacyAccessedAPICategoryFileTimestamp" to "C617.1")) {
+            assertTrue(reason.first in manifest && reason.second in manifest, "missing ${reason.first} ${reason.second}")
+        }
+        assertTrue(Regex("""<key>NSPrivacyTracking</key>\s*<false/>""").containsMatchIn(manifest))
+        val project = Repo.file("iosApp/iosApp.xcodeproj/project.pbxproj").readText()
+        val resources = project.substringAfter("/* Assets.xcassets in Resources */,", "").substringBefore(");")
+        assertTrue("PrivacyInfo.xcprivacy in Resources" in resources, "the manifest must be in the app target's Resources phase")
+    }
+
+    /**
+     * Review w38-4: with Show Previews off on the locked phone, every category
+     * shows its title and a placeholder, not a bare "Notification".
+     */
+    @Test
+    fun a_hidden_preview_still_shows_the_title() {
+        val poster = Repo.file("shared/src/iosMain/kotlin/dev/claudefleet/mobile/notify/IosAlertPoster.kt").readText()
+        assertTrue("UNNotificationCategoryOptionHiddenPreviewsShowTitle," in poster)
+        assertTrue("HIDDEN_PREVIEW_BODY," in poster)
+        assertTrue("UNNotificationCategoryOptionNone" !in poster)
+    }
+
+    /**
      * A plist Xcode does not read is not a plist.
      *
      * `GENERATE_INFOPLIST_FILE = YES` — the default for a project made by the

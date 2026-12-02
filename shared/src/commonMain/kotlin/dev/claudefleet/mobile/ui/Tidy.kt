@@ -70,8 +70,24 @@ internal fun tidyItems(
 /** An applied choice that **Undo** can take back: an archive (`unarchive` restores the link). */
 internal fun tidyUndoable(item: TidyApplyItem): Boolean = item.action == TidyChoice.Archive.wire && item.linkId != null
 
-/** One applied choice in the result's words: "Archived", "Killed", "Snoozed 7 d". */
-internal fun tidyDoneWord(action: String): String = when (action) {
+/** The hub's outcome for a kill it only asked for: Claude commits and pushes first, the session still runs. */
+internal const val TIDY_SAFE_KILL_REQUESTED = "safe_kill_requested"
+
+/** What the result says for a kill the hub refused to run without a yes on the hub (review w40-6). */
+internal const val TIDY_NEEDS_YES = "needs a yes on the hub"
+
+/**
+ * One applied choice in the result's words: "Archived", "Killed", "Snoozed
+ * 7 d". A kill is worded from the hub's [outcome], not from what was sent:
+ * the hub looks at the worktree itself and only asks a session with
+ * uncommitted work to finish (review w40-4).
+ */
+internal fun tidyDoneWord(action: String, outcome: String? = null): String = when (action) {
+    TidyChoice.Kill.wire, TidyChoice.SafeKill.wire -> if (outcome == TIDY_SAFE_KILL_REQUESTED) "Asked to finish and close" else "Killed"
+    else -> tidyActionWord(action)
+}
+
+private fun tidyActionWord(action: String): String = when (action) {
     TidyChoice.Archive.wire -> "Archived"
     TidyChoice.Kill.wire, TidyChoice.SafeKill.wire -> "Killed"
     TidyChoice.Snooze.wire -> "Snoozed $KEEP_DAYS d"
@@ -88,8 +104,8 @@ internal fun tidyDoneWord(action: String): String = when (action) {
 internal fun tidyDoneLine(results: List<TidyApplyResult>, undone: Set<Long>): String {
     val took = results.filter { it.ok && it.sessionId !in undone }
     if (took.isEmpty()) return "Nothing was applied"
-    val parts = took.groupBy { tidyDoneWord(it.action).substringBefore(' ') }.entries.mapIndexed { i, (word, rs) ->
-        (if (i == 0) word else word.lowercase()) + " ${rs.size}"
+    val parts = took.groupBy { tidyDoneWord(it.action, it.outcome).substringBefore(' ') }.entries.mapIndexed { i, (word, rs) ->
+        (if (i == 0) word else word.lowercase()) + " ${rs.size}" + if (word == "Asked") " to close" else ""
     }
     return "✓ " + parts.joinToString(", ")
 }
@@ -97,7 +113,8 @@ internal fun tidyDoneLine(results: List<TidyApplyResult>, undone: Set<Long>): St
 /** What one row of the result says under the session's name. */
 internal fun tidyOutcomeLine(r: TidyApplyResult, undone: Boolean): String = when {
     undone -> "Undone · back in the list"
-    r.ok -> tidyDoneWord(r.action) + (r.outcome?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+    // Words only: the hub's outcome token (`archived`, `safe_kill_requested`) is not for reading.
+    r.ok -> tidyDoneWord(r.action, r.outcome)
     else -> "Could not ${tidyVerb(r.action)}" +
         (r.error?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
 }

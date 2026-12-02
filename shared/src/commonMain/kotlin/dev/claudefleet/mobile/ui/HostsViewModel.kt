@@ -258,8 +258,14 @@ internal fun loginLines(host: HostRow, offsetSeconds: (Long) -> Int): List<Login
     LoginLine(text, target.command, token, target)
 }
 
-/** [kb] kibibytes as "212 GB", or "3.4 GB" under ten; "0.2 GB" rather than "0 GB" for a nearly full disk. */
+/**
+ * [kb] kibibytes as "212 GB", or "3.4 GB" under ten; "0.2 GB" rather than
+ * "0 GB" for a nearly full disk. The desktop's figure for the same host
+ * (`hosts_view.ts` `gb`): binary gigabytes, rounded, not cut (review w47-2).
+ */
 internal fun gigabytes(kb: Long): String {
-    val gb = kb * 1024.0 / 1_000_000_000.0
-    return if (gb >= 10) "${gb.toLong()} GB" else "${(gb * 10).toLong() / 10.0} GB"
+    val gb = kb / (1024.0 * 1024.0)
+    if (gb >= 10) return "${kotlin.math.round(gb).toLong()} GB"
+    val tenths = kotlin.math.round(gb * 10).toLong()
+    return "${tenths / 10}.${tenths % 10} GB"
 }

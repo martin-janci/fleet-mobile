@@ -339,7 +339,6 @@ data class GroupRef(
     @SerialName("rule_id") val ruleId: Long? = null,
     /** The tracker's own container value, when the tracker says where the task lives. */
     @SerialName("tracker_value") val trackerValue: String? = null,
-    val editable: Boolean = true,
 ) {
     /** What a heading says. */
     val title: String get() = label.ifBlank { if (id == NO_GROUP) "No group" else id }

@@ -55,6 +55,55 @@ class QuickRepliesTest {
         assertEquals(listOf(chip("go on")), offline.chips.value)
     }
 
+    /** Review w14-3: a draft saved as a chip gets a label the hub takes (one line, 40 characters). */
+    @Test
+    fun a_long_or_two_line_draft_is_saved_with_a_label_that_fits() = runTest {
+        val long = "x".repeat(60)
+        assertEquals("x".repeat(39) + "…", QuickReply.of(long).label)
+        assertEquals(long, QuickReply.of(long).text)
+        assertEquals("first line", QuickReply.of("first line\nsecond line").label)
+        assertEquals("a b", QuickReply.of("a\tb").label)
+        assertEquals("go on", QuickReply.of(" go on ").label, "a short one-liner is its own label")
+        // A chip the hub served with the prompt as its label is pushed with one that fits.
+        val hub = FakeQuickReplyActions(held = listOf(chip("line one\nline two")))
+        val qr = QuickReplies(FakePrefs(), hub)
+        qr.refresh()
+        qr.add(QuickReply.of(long))
+        assertTrue(hub.held.all { it.label.length <= QuickReply.MAX_LABEL && '\n' !in it.label }, "${hub.held}")
+        assertEquals(listOf("line one\nline two", long), hub.held.map { it.text })
+        assertEquals(chip("/clear", label = "Clear"), chip("/clear", label = "Clear").fitted(), "a label of its own is left alone")
+    }
+
+    /** Review w14-9: an edit names the list it was made on, and one made on a stale list is redone on the fresh one. */
+    @Test
+    fun an_edit_on_a_stale_list_keeps_the_other_device_s_chips() = runTest {
+        val hub = FakeQuickReplyActions(held = listOf(chip("go on")))
+        val qr = QuickReplies(FakePrefs(), hub)
+        qr.refresh()
+        hub.elsewhere = listOf(chip("go on"), chip("desk one"), chip("desk two"))
+
+        qr.add(chip("mine"))
+
+        assertEquals(listOf(chip("go on")), hub.expectedSeen.first())
+        assertEquals(listOf("go on", "desk one", "desk two", "mine"), hub.held.map { it.text })
+        assertEquals(hub.held, qr.chips.value)
+        // An edit the fresh list already has is not sent a second time.
+        hub.elsewhere = hub.held - chip("mine")
+        val writes = hub.writes
+        qr.remove(chip("mine"))
+        assertEquals(writes, hub.writes)
+        assertEquals(listOf("go on", "desk one", "desk two"), qr.chips.value.map { it.text })
+    }
+
+    @Test
+    fun the_editor_is_for_a_device_that_may_write_the_fleet_s_settings() {
+        val owner = dev.claudefleet.mobile.net.HubCapabilities(tools = setOf("quick_replies", "list_pages", "get_settings", "set_setting"))
+        val teammate = dev.claudefleet.mobile.net.HubCapabilities(tools = setOf("quick_replies"))
+        assertTrue(quickRepliesEditable(owner, canWrite = true))
+        assertTrue(!quickRepliesEditable(owner, canWrite = false))
+        assertTrue(!quickRepliesEditable(teammate, canWrite = true))
+    }
+
     @Test
     fun add_sends_the_whole_list_and_takes_the_hub_answer_back() = runTest {
         val hub = FakeQuickReplyActions(held = listOf(chip("go on")))

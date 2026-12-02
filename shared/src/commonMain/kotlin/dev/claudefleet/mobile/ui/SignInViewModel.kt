@@ -145,7 +145,13 @@ class SignInViewModel(
             }
             return
         }
-        if (local.value.target != target) return
+        if (local.value.target != target) {
+            // Cancelled, or another login opened, while the hub was opening
+            // the pane: nobody else will close it, and the next Sign in again
+            // would reuse it with a dead link (review w41-5).
+            endQuietly(target)
+            return
+        }
         local.update { it.copy(starting = false, started = true) }
         poller = scope.launch { pollLoop(target) }
     }

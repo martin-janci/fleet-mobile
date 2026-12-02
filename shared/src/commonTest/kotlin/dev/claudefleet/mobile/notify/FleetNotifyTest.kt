@@ -80,4 +80,16 @@ class FleetNotifyTest {
         prefs.writeFleetNotify(mapOf("work.recent_days" to "14"))
         assertNull(prefs.fleetNotify(), "a hub without the matrix clears the old one")
     }
+
+    /** Review w41-3: the matrix read from one hub is not kept for the next one. */
+    @Test
+    fun another_hub_does_not_inherit_the_matrix() {
+        val prefs = FakePrefs()
+        prefs.keepSeenForHub("https://a.example")
+        prefs.writeFleetNotify(mapOf(NOTIFY_PHONE to "needs_you", NOTIFY_QUIET_HOURS to "22:00-07:00", NOTIFY_QUIET_EXCEPT to ""))
+        assertEquals(false, prefs.keepSeenForHub("https://a.example"))
+        assertEquals(false, prefs.fleetNotify() == null, "the same hub keeps it")
+        assertEquals(true, prefs.keepSeenForHub("https://b.example"))
+        assertNull(prefs.fleetNotify())
+    }
 }

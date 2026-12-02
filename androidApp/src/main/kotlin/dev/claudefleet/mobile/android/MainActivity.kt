@@ -52,7 +52,11 @@ class MainActivity : ComponentActivity() {
         // not open the same id on another hub (review w16-1).
         val hub = intent.getStringExtra(NeedsYouService.EXTRA_HUB)
         intent.getLongExtra(NeedsYouService.EXTRA_SESSION_ID, -1L).takeIf { it >= 0 }?.let { id ->
-            if (intent.action == NeedsYouService.ACTION_RETRY) container.onRetrySession(id, hub) else container.onOpenSession(id, hub)
+            // Retry sends a prompt: only for this app's own notification. Any
+            // app can start this exported activity with the same action and
+            // id; without the token that is a plain open (review w37-2).
+            val retry = intent.action == NeedsYouService.ACTION_RETRY && NeedsYouService.isOwnTap(this, intent)
+            if (retry) container.onRetrySession(id, hub) else container.onOpenSession(id, hub)
         }
         intent.getLongExtra(NeedsYouService.EXTRA_MISSION_ID, -1L).takeIf { it >= 0 }?.let { container.onOpenMission(it, hub) }
         intent.getLongExtra(NeedsYouService.EXTRA_ROUTINE_ID, -1L).takeIf { it >= 0 }?.let { container.onOpenRoutine(it, hub) }
@@ -67,6 +71,7 @@ class MainActivity : ComponentActivity() {
     /** [intent] with what [deliver] reads spent, so it cannot be delivered twice. */
     private fun consumed(intent: Intent): Intent = Intent(intent).apply {
         removeExtra(NeedsYouService.EXTRA_SESSION_ID)
+        removeExtra(NeedsYouService.EXTRA_TAP_TOKEN)
         removeExtra(NeedsYouService.EXTRA_MISSION_ID)
         removeExtra(NeedsYouService.EXTRA_ROUTINE_ID)
         putExtra(EXTRA_DELIVERED, true)

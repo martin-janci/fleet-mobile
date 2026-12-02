@@ -477,6 +477,22 @@ class FleetSnapshotTest {
     }
 
     /**
+     * Review w39-4: the hub keeps the first `QUERY_LIST_MAX` = 128 names of
+     * `?fields=` (claude-fleet `mcp/events_route.rs`) and drops the rest
+     * without a word. The list is sorted, so one name over would cut
+     * `work_*` / `worktree_id` out of every frame while `list_sessions` still
+     * fills them. When this fails, raise the hub's limit first or ask for less.
+     */
+    @Test
+    fun the_stream_asks_for_no_more_fields_than_the_hub_keeps() {
+        assertTrue(
+            STREAM_PAYLOAD_FIELDS.size <= 128,
+            "${STREAM_PAYLOAD_FIELDS.size} names in ?fields=, and the hub's QUERY_LIST_MAX keeps 128",
+        )
+        assertEquals(STREAM_PAYLOAD_FIELDS.size, STREAM_PAYLOAD_FIELDS.toSet().size, "no name twice: each one costs a slot")
+    }
+
+    /**
      * `start:progress` (claude-fleet redesign 5.13) is read by the New
      * session form, never applied: the snapshot is left alone, the frame
      * decodes to its token and step, and its keys survive the `?fields=`
@@ -519,6 +535,15 @@ class FleetSnapshotTest {
                 JsonObject(obj.filterKeys { it in keep }),
             )
         }
+
+        // Review w06-new-1: the timeline and conversations frames name their session in `session_id`.
+        val entry = project(row("session:event", """{"id":2125930,"session_id":21340,"kind":"handover_written","detail":"note written"}"""))
+        assertEquals(TimelineFrame(21340, "handover_written", "note written"), entry.timelineFrame())
+        assertEquals(21340L, entry.sessionId())
+        val convs = project(row("session:conversations", """{"session_id":21340}"""))
+        assertEquals(21340L, convs.conversationsSessionId())
+        assertEquals(null, convs.sessionId(), "not a row")
+        assertEquals(null, entry.conversationsSessionId())
 
         val empty = FleetSnapshot()
         val frames = listOf(

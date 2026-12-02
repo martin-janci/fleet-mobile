@@ -16,6 +16,7 @@ import dev.claudefleet.mobile.model.loginLabel
 import dev.claudefleet.mobile.model.freestLogin
 import dev.claudefleet.mobile.model.AccountBlocks
 import dev.claudefleet.mobile.model.orgOfProject
+import dev.claudefleet.mobile.model.orgForNewSession
 import dev.claudefleet.mobile.model.roomText
 import dev.claudefleet.mobile.model.NO_START_STEPS
 import dev.claudefleet.mobile.model.StartStepState
@@ -460,14 +461,21 @@ class NewSessionViewModel(
     /**
      * Put back what was typed before the system killed the process (review
      * w17-7): the first message, the branch and the name. A field typed since
-     * keeps its own text.
+     * keeps its own text. The branch comes back with the switches that show
+     * and send it ([newWorktree], [startFrom]): alone it sat in a hidden
+     * field, sent nothing, and Cancel asked to discard text nobody could see
+     * (review w05-7).
      */
-    fun restoreTyped(firstMessage: String, branch: String, friendlyName: String) {
+    fun restoreTyped(firstMessage: String, branch: String, friendlyName: String, newWorktree: Boolean = false, startFrom: StartFrom? = null) {
         local.update { l ->
+            val branchBack = l.branch.isEmpty() && branch.isNotEmpty()
             l.copy(
                 firstMessage = l.firstMessage.ifEmpty { firstMessage },
                 branch = l.branch.ifEmpty { branch },
                 friendlyName = l.friendlyName.ifEmpty { friendlyName },
+                newWorktree = if (branchBack && newWorktree) true else l.newWorktree,
+                worktreeId = if (branchBack && newWorktree) null else l.worktreeId,
+                startFrom = if (branchBack && startFrom != null) startFrom else l.startFrom,
             )
         }
     }
@@ -909,10 +917,12 @@ class NewSessionViewModel(
         val pauseAt = headroom?.pauseAtPct ?: 100.0
         // The accounts the chosen project forbids, itself or through its org
         // (the desktop's `forbiddenHere`): shown, never the default, never sent.
-        // The hub's refusal counts the org the HOST is filed under as well.
+        // The hub's refusal counts the org the session would have on this
+        // host as well: its best rule, host-bound ones included, else the
+        // host's org (review w43-4).
         val forbidden = chosen?.let {
             forbiddenAccounts(work.accountBlocks, it.id, work.orgs.orgOfProject(it)) +
-                forbiddenAccounts(work.accountBlocks, it.id, host?.let(work.orgs.hostOrg::get))
+                forbiddenAccounts(work.accountBlocks, it.id, work.orgs.orgForNewSession(it, host))
         }.orEmpty()
         val logins = headroom?.logins.orEmpty().map { accountChoice(it, pauseAt, names, it.accountUuid in forbidden) }
         // Unpicked, the row shows the login the start will use: the signed-in

@@ -29,8 +29,8 @@ private class Store(private var stored: Credentials? = null) : Secrets {
 
 private fun sessionEchoing(hub: String): Pair<AppSession, Store> {
     val store = Store()
-    val engine = MockEngine {
-        respond(
+    val engine = MockEngine { request ->
+        if (request.url.encodedPath == "/healthz") respond("fleet-hub ok\n", HttpStatusCode.OK) else respond(
             """{"token":"tok-secret-value","name":"phone","mode":"full","hub":"$hub"}""",
             HttpStatusCode.OK,
             headersOf(HttpHeaders.ContentType, "application/json"),

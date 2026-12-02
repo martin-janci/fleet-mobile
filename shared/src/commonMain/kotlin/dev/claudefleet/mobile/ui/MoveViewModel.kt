@@ -5,6 +5,7 @@ import dev.claudefleet.mobile.data.MoveActions
 import dev.claudefleet.mobile.model.HostRow
 import dev.claudefleet.mobile.model.MoveOutcome
 import dev.claudefleet.mobile.model.MovePreview
+import dev.claudefleet.mobile.net.HubError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -94,6 +95,22 @@ class MoveViewModel(
         local.update {
             if (fresh && it.waiting == null) it.copy(open = true, error = null, target = null, preview = null) else it.copy(open = true, error = null)
         }
+        // A wait armed before this screen was opened lives only on the hub:
+        // its timeline says where to and by when (review w09-7).
+        if (local.value.waiting == null) scope.launch { adoptRecordedWait() }
+    }
+
+    /** Show the wait the session's timeline still has armed; [replace] one this screen only guessed. */
+    private suspend fun adoptRecordedWait(replace: Boolean = false) {
+        if (!allowed() || !fleet.capabilities.value.sessionHistory) return
+        val recorded = try {
+            actions.recordedWait(sessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        local.update { if (it.waiting == null || replace) it.copy(waiting = recorded) else it }
     }
 
     fun close() {
@@ -152,6 +169,37 @@ class MoveViewModel(
         local.update { it.copy(busy = false) }
     }
 
+    /**
+     * What a failed move means when it is not a failure: a wait armed
+     * earlier that this screen forgot (the view model lives as long as the
+     * session screen; review w09-7), or a move the hub is still doing after
+     * the phone stopped waiting for the answer (review w09-6).
+     */
+    private fun understood(t: Throwable): Boolean {
+        val target = local.value.target
+        if (t is HubError.Tool && t.code == "E_INVALID_STATE" && "already waiting to move" in t.message && target != null) {
+            // The hub keeps one wait per session; its host and deadline are
+            // not in the refusal: shown at once (Cancel works by session),
+            // then put right from the timeline where it records them.
+            local.update { it.copy(waiting = MoveOutcome.Waiting(target, 0), error = null) }
+            scope.launch { adoptRecordedWait(replace = true) }
+            return true
+        }
+        if (t is HubError.Transport && "Timeout" in t.message.orEmpty()) {
+            local.update {
+                it.copy(
+                    error = Friendly(
+                        "Still moving on the hub",
+                        "The phone stopped waiting, but the hub goes on with the move. The session appears on its new host when it is done; do not start the move again.",
+                        isError = false,
+                    ),
+                )
+            }
+            return true
+        }
+        return false
+    }
+
     /** End a move that is waiting for the session to go idle. */
     fun cancelWait(): Job = scope.launch {
         val waiting = local.value.waiting ?: return@launch
@@ -172,7 +220,7 @@ class MoveViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            local.update { it.copy(error = friendly(t)) }
+            if (!understood(t)) local.update { it.copy(error = friendly(t)) }
         }
     }
 }

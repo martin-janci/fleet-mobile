@@ -421,7 +421,7 @@ fun PairedScreen(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = "The hub's own address, ${hubLabel(unreached)}, did not answer from this network, so this phone keeps " +
-                        "${hubLabel(paired.hub)}. It reaches the hub only where that address does; pair again from where the hub's own one answers to change it.",
+                        "${hubLabel(paired.hub)}. It reaches the hub only where that address does; change it in Settings › Hub address from where the hub's own one answers.",
                     style = Fleet.type.textSm,
                     color = o.statusWaiting,
                     textAlign = TextAlign.Center,

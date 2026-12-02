@@ -1772,6 +1772,26 @@ class FleetRepositoryTest {
         repository.stop()
     }
 
+    /**
+     * Review w41-3: a hub that answers its catalog without `get_settings`
+     * (an org-bound device, an older hub) has no matrix for this phone, and
+     * says so, so the one read under another pairing stops filtering alerts.
+     */
+    @Test
+    fun a_hub_that_lists_no_get_settings_leaves_no_fleet_matrix() = runTest {
+        val hub = FakeHub().apply { toolsJson = """[{"name":"list_sessions"}]""" }
+        val told = CompletableDeferred<Map<String, String>>()
+        val repository = FleetRepository(
+            hub.client,
+            FakeStream { emit(READY); awaitCancellation() },
+            backgroundScope,
+            onFleetSettings = { if (!told.isCompleted) told.complete(it) },
+        )
+        repository.start()
+        assertEquals(emptyMap(), told.await())
+        repository.stop()
+    }
+
     /** Review w18-2: what a `tools/list` shows of the device's mode. */
     @Test
     fun the_listed_tools_name_the_device_mode() {

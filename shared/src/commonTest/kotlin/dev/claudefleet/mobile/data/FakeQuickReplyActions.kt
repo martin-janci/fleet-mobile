@@ -26,4 +26,20 @@ class FakeQuickReplyActions(
         }
         return held
     }
+
+    /** Lists a write named as `expected`, so a test can pin what the edit was made on. */
+    val expectedSeen = mutableListOf<List<QuickReply>>()
+
+    /** Another device's list, saved before the next write lands: that write is refused with `E_CONFLICT`. */
+    var elsewhere: List<QuickReply>? = null
+
+    override suspend fun replaceQuickReplies(set: List<QuickReply>, expected: List<QuickReply>): List<QuickReply> {
+        if (fail) throw IllegalStateException("hub is down")
+        expectedSeen += expected
+        elsewhere?.let { held = it; elsewhere = null }
+        if (expected != held) throw dev.claudefleet.mobile.net.HubError.Tool("E_CONFLICT", "the quick replies were changed elsewhere")
+        writes++
+        held = set
+        return held
+    }
 }

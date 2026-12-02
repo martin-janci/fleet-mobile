@@ -20,10 +20,20 @@ interface QuickReplyActions {
      * answers its built-in defaults for an empty list.
      */
     suspend fun quickReplies(set: List<QuickReply>? = null): List<QuickReply>
+
+    /**
+     * Replace the list with [set], if it is still [expected] (the list last
+     * read): the hub refuses with `E_CONFLICT` when another device saved in
+     * between, instead of overwriting that edit unseen (review w14-9).
+     */
+    suspend fun replaceQuickReplies(set: List<QuickReply>, expected: List<QuickReply>): List<QuickReply> = quickReplies(set)
 }
 
 /** [QuickReplyActions] against the paired hub, through [AppSession.withClient]. */
 class HubQuickReplyActions(private val session: AppSession) : QuickReplyActions {
     override suspend fun quickReplies(set: List<QuickReply>?): List<QuickReply> =
         session.withClient { it.quickReplies(set) }
+
+    override suspend fun replaceQuickReplies(set: List<QuickReply>, expected: List<QuickReply>): List<QuickReply> =
+        session.withClient { it.quickReplies(set, expected) }
 }

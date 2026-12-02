@@ -55,6 +55,9 @@ data class PairTarget(val base: String?, val code: String) {
          */
         fun require(input: String): PairTarget = parse(input)
             ?: throw NotAPairingCode(
+                // A pair URL in every respect but plain http to a public name:
+                // said as that, not as "not a pairing code" (review w41-6).
+                if (refusesCleartextBase(input)) "that pairing code names its hub by plain http://, and $CLEARTEXT_REFUSED" else
                 "that is not an Orbit Fleet pairing code. Scan the QR that " +
                     "`fleet-hub pair` shows, or type the 8-character code beneath it.",
             )
@@ -91,6 +94,15 @@ data class PairTarget(val base: String?, val code: String) {
          * place the scheme / authority / userinfo rules live — the typed
          * address on the Pair screen goes through the same function.
          */
+        private fun refusesCleartextBase(input: String): Boolean {
+            val text = input.trim()
+            val hash = text.indexOf('#')
+            if (hash < 0 || normalizeCode(text.substring(hash + 1)) == null) return false
+            val withoutSlash = text.substring(0, hash).trim().trimEnd('/')
+            if (!withoutSlash.lowercase().endsWith(PAIR_PATH)) return false
+            return refusesCleartext(withoutSlash.dropLast(PAIR_PATH.length).trimEnd('/'))
+        }
+
         private fun pairBase(url: String): String? {
             // A trailing slash on `/pair/` is the same route.
             val withoutSlash = url.trim().trimEnd('/')

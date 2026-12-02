@@ -41,6 +41,31 @@ data class QuickReply(
          * shape. Its [autoSend] is left to the hub (null), which keeps the
          * flag a chip with the same prompt already has, else off.
          */
-        fun of(text: String) = QuickReply(label = text.trim(), text = text.trim())
+        fun of(text: String) = QuickReply(label = fitLabel(text), text = text.trim())
+
+        /** The hub's `MAX_LABEL`: a longer label is refused. */
+        const val MAX_LABEL = 40
+
+        /**
+         * A label the hub takes for a chip that has none of its own: the
+         * prompt's first line, cut to [MAX_LABEL]. The hub refuses a label
+         * that is longer or holds a line break, so a two-line or 60-character
+         * prompt could not be saved as a chip at all (review w14-3).
+         */
+        fun fitLabel(text: String): String {
+            val line = text.trim().lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+                .map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+            if (line.length <= MAX_LABEL) return line
+            // Never half of a surrogate pair.
+            val cut = line.take(MAX_LABEL - 1).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+            return cut.trimEnd() + "…"
+        }
     }
+
+    /**
+     * This chip as the hub accepts it: a label that only repeats the prompt
+     * (this app's old shape, and what the hub fills in for an empty one) is
+     * cut to fit; a label of its own is the person's and is left alone.
+     */
+    fun fitted(): QuickReply = if (label.isBlank() || label == text) copy(label = fitLabel(text)) else this
 }

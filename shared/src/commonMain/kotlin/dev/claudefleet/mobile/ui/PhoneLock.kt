@@ -26,6 +26,9 @@ interface BiometricGate {
 
     /** Ask, saying [reason]; [onResult] is called once, on the main thread, with whether it passed. */
     fun ask(reason: String, onResult: (Boolean) -> Unit)
+
+    /** The lock screen's line: what this phone asks for. */
+    val hint: String get() = "Use your fingerprint or face to open it."
 }
 
 /** A platform with nothing to ask: the lock is not offered. */
@@ -78,7 +81,7 @@ internal fun PhoneLockScreen(gate: BiometricGate, onUnlocked: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Orbit Fleet is locked", color = o.fg, style = Fleet.type.textLg)
-        Text("Use your fingerprint or face to open it.", color = o.fgMuted, style = Fleet.type.textSm)
+        Text(gate.hint, color = o.fgMuted, style = Fleet.type.textSm)
         Button(onClick = unlock) { Text("Unlock") }
     }
 }

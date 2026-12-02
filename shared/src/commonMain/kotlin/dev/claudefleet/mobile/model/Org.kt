@@ -153,6 +153,34 @@ fun OrgDirectory.orgOfProject(project: ProjectRow): Long? {
 }
 
 /**
+ * The org a session started now on [host] in [project] would have, as the
+ * hub decides it (claude-fleet `Store::org_for_new_session`): the best rule
+ * over every rule, a host-bound one only on its host and one rank above the
+ * same rule without a host, ties to the lower id; the host's own org only
+ * when no rule matches. Before this the phone added the host's org always
+ * and host-bound rules never, too strict one way and too lax the other
+ * (review w43-4). Null when a path rule could decide (no base path here) or
+ * nothing applies; null forbids nothing extra, the hub still refuses.
+ */
+fun OrgDirectory.orgForNewSession(project: ProjectRow, host: String?): Long? {
+    fun matches(r: OrgRule): Boolean {
+        if (r.hostAlias != null && r.hostAlias != host) return false
+        if (r.owner != null && (project.owner == "local" || !r.owner.equals(project.owner, ignoreCase = true))) return false
+        if (r.repo != null && !r.repo.equals(project.repo, ignoreCase = true)) return false
+        return true
+    }
+    val candidates = rules.filter(::matches)
+    if (candidates.any { it.pathPrefix != null }) return null
+    fun rank(r: OrgRule): Int = when {
+        r.repo != null -> 2000
+        r.owner != null -> 1000
+        else -> 0
+    } + if (r.hostAlias != null) 1 else 0
+    return candidates.sortedWith(compareByDescending<OrgRule>(::rank).thenBy { it.id }).firstOrNull()?.orgId
+        ?: host?.let(hostOrg::get)
+}
+
+/**
  * The org a session belongs to: the hub's own `org_id` on the row, else its
  * work's. The second stands in for a hub older than claude-fleet's M8.6,
  * whose phone view leaves `org_id` out — its work links still carry one.

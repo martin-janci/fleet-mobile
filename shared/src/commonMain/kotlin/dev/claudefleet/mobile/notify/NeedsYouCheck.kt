@@ -4,6 +4,7 @@ import dev.claudefleet.mobile.data.AppSession
 import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.model.MyAccess
 import dev.claudefleet.mobile.model.SessionRow
+import dev.claudefleet.mobile.net.HubError
 import dev.claudefleet.mobile.store.Prefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -28,12 +29,26 @@ interface AlertPoster {
     /** Quiet hours ended with [count] held sessions still waiting: one summary for them (review w11-12). */
     fun postQuietSummary(count: Int) {}
 
+    /** None of the sessions the summary counted waits any more: it comes down (review w05-8). */
+    fun withdrawQuietSummary() {}
+
     /** Every alert up: they belong to another hub (review w16-1). */
     fun withdrawAll() {}
 }
 
 /** The seen set the background check and the open app share, in [Prefs]. */
 const val NEEDS_YOU_SEEN: String = "needs_you_seen"
+
+/**
+ * The paired hub moved to another address ([dev.claudefleet.mobile.data.AppSession.moveHub]):
+ * the same fleet and the same ids, so what the looks saw stays theirs. Without
+ * this the next look took the new address for another hub, cleared the seen
+ * sets and took every standing alert down, and its baseline announced none of
+ * them again (review w05-6).
+ */
+fun Prefs.seenHubMoved(from: String, to: String) {
+    if (getStringList(SEEN_HUB).firstOrNull() == from) putStringList(SEEN_HUB, listOf(to))
+}
 
 /**
  * A line that is always written, so "no look yet" (nothing stored) and "the
@@ -66,10 +81,14 @@ fun Prefs.keepSeenForHub(hub: String): Boolean {
     if (was == hub) return false
     putStringList(SEEN_HUB, listOf(hub))
     if (was == null) return false
+    // The old hub's matrix and quiet hours are not this hub's: a token that
+    // may not read `get_settings` here would keep them for good (review w41-3).
+    putStringList(FLEET_NOTIFY_PREF, emptyList())
     putStringList(NEEDS_YOU_SEEN, emptyList())
     putStringList(ROUTINE_FAILED_SEEN, emptyList())
     putStringList(MISSION_WAIT_SEEN, emptyList())
     putStringList(QUIET_HELD_PREF, emptyList())
+    putStringList(QUIET_SUMMARIZED_PREF, emptyList())
     return true
 }
 
@@ -110,12 +129,15 @@ class NeedsYouCheck(
         session.credentials()?.hub?.let { hub -> if (prefs.keepSeenForHub(hub)) poster.withdrawAll() }
         // The fleet's matrix and quiet hours as the hub has them now, not as
         // the app last read them while it was open (reviews w11-4, w13-1). A
-        // hub or token without `get_settings`, or a failed read, keeps the
-        // last ones.
+        // read that timed out or never arrived keeps the last ones; one the
+        // hub refused (no `get_settings` for this token, an org-bound
+        // device) leaves none, so another pairing's cannot linger (w41-3).
         try {
             withTimeoutOrNull(timeout) { session.withClient { it.settingValues() } }?.let(prefs::writeFleetNotify)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: HubError.Tool) {
+            prefs.writeFleetNotify(emptyMap())
         } catch (_: Exception) {
         }
         sessions(rows)
@@ -147,12 +169,14 @@ class NeedsYouCheck(
             val minute = localMinuteOfDay()
             for (alert in alerts) {
                 when {
-                    prefs.notifyAllows(alert.reason, minute) -> poster.post(alert)
+                    // Posted on its own: the summary must not count it again (review w05-8).
+                    prefs.notifyAllows(alert.reason, minute) -> { poster.post(alert); prefs.unholdForQuiet(alert.sessionId) }
                     prefs.heldByQuietHours(alert.reason, minute) -> prefs.holdForQuiet(alert.sessionId)
                 }
             }
             before.filter { (id, reason) -> reason != null && after[id] == null }.keys.forEach(poster::withdraw)
             // Quiet hours over: one word for what they held that still waits (review w11-12).
+            if (prefs.quietSummaryOver(after)) poster.withdrawQuietSummary()
             prefs.quietSummaryDue(after, minute)?.let(poster::postQuietSummary)
         }
         prefs.writeSeen(after)

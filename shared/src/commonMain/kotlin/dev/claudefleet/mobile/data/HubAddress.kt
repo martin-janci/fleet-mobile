@@ -33,7 +33,25 @@ package dev.claudefleet.mobile.data
  * A path prefix is deliberately allowed: the hub can be mounted under one, and
  * `pairBase` depends on it.
  */
-internal fun hubBase(url: String): String? {
+internal fun hubBase(url: String): String? = hubBaseShape(url)?.takeIf(::permitsCleartext)
+
+/**
+ * Whether [url] is a hub address in every respect but one: it is plain
+ * `http://` to a name the app will not send a token to in the clear
+ * ([permitsCleartext]). The callers of [hubBase] ask this when it answered
+ * null, to say [CLEARTEXT_REFUSED] and not their "that is not an address":
+ * the person typed an address, and the refusal owes them its reason (review
+ * w41-6).
+ */
+internal fun refusesCleartext(url: String): Boolean = hubBaseShape(url)?.let { !permitsCleartext(it) } ?: false
+
+/** Why a plain-http address was refused, and what works instead. Carries no part of the input. */
+const val CLEARTEXT_REFUSED: String =
+    "plain http:// is only allowed to a local address: an IP on your network or tailnet, " +
+        "or a single-label or .local name. Use https://, or the hub's IP address."
+
+/** [hubBase] before the transport policy: the address's shape alone. */
+private fun hubBaseShape(url: String): String? {
     val trimmed = url.trim()
     val separator = trimmed.indexOf("://")
     if (separator < 0) return null
@@ -53,11 +71,8 @@ internal fun hubBase(url: String): String? {
     if (!authority.hasUsablePort()) return null
 
     // The app's own transport policy, rather than whatever the platform happens
-    // to default to. See [permitsCleartext].
-    val candidate = "$scheme://$rest"
-    if (!permitsCleartext(candidate)) return null
-
-    return candidate
+    // to default to, is [hubBase]'s last word. See [permitsCleartext].
+    return "$scheme://$rest"
 }
 
 /**

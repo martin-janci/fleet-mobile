@@ -22,16 +22,19 @@ class HubDeadlinesTest {
 
     private val hubLifecycle = setOf(
         "usage_report", "propose_host_placement", "update_admin", "add_host", "probe_host",
-        "check_host", "provision_hosts", "routines", "autofix", "add_account", "new_session",
-        "new_shell_session", "recreate_session", "new_bg_session", "ensure_operator",
-        "kill_session", "safe_kill_session", "restart_session", "rewind_conversation",
+        "check_host", "provision_hosts", "routines", "autofix", "add_account",
+        "recreate_session", "new_bg_session", "ensure_operator",
+        "kill_session", "safe_kill_session", "restart_session",
         "spawn_review", "repair_session", "move_session", "resolve_move", "broadcast_prompt",
         "session_transcript", "session_conversation", "session_summary_since",
         "session_context_help", "session_prompt_tune", "session_tool_detail", "dispatch_task",
-        "work_link", "work_admin", "refresh_projects", "delete_worktree", "scan_assets",
+        "work_admin", "refresh_projects", "delete_worktree", "scan_assets",
         "import_assets", "plan_sync", "apply_sync", "catalog_admin", "changesets",
         "discover_lost_sessions", "restore_host_sessions",
     )
+
+    /** Every `deadline: Deadline::Start` row (900 s since claude-fleet 21a973a; review w49-2). */
+    private val hubStart = setOf("new_session", "new_shell_session", "rewind_conversation", "work_link")
 
     private val hubLongPoll = setOf(
         "debug_devices", "wait_for_session", "wait_for_reply", "ask", "run_prompt",
@@ -54,12 +57,20 @@ class HubDeadlinesTest {
         assertTrue(called.isNotEmpty(), "found no tool calls at all — the pattern has gone stale")
         val lifecycle = namesIn(text, "LIFECYCLE_TOOLS") + namesIn(text, "LIFECYCLE_JSON_TOOLS")
         val longPoll = namesIn(text, "LONG_POLL_TOOLS")
+        val start = namesIn(text, "START_TOOLS")
 
         assertEquals(
             emptySet(),
             (called intersect hubLifecycle) - lifecycle - longPoll - exempt,
             "a tool the hub bounds at Deadline::Lifecycle is on the 45 s deadline: add it to LIFECYCLE_TOOLS (or LIFECYCLE_JSON_TOOLS)",
         )
+        assertEquals(
+            emptySet(),
+            (called intersect hubStart) - start,
+            "a tool the hub bounds at Deadline::Start (900 s) is on a shorter deadline: add it to START_TOOLS",
+        )
+        assertEquals(emptySet(), start - hubStart, "START_TOOLS holds only what the hub bounds at Deadline::Start")
+        assertTrue(Regex("""in START_TOOLS -> HUB_START_TIMEOUT_MS""").containsMatchIn(text) && "HUB_START_TIMEOUT_MS = 930_000L" in text)
         assertEquals(
             emptySet(),
             (called intersect hubLongPoll) - longPoll - exempt,

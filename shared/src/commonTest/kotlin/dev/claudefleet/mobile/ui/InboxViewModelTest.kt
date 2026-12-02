@@ -328,15 +328,17 @@ class InboxViewModelTest {
         assertEquals("6 need you · 0 running", inboxSubtitle(3 + missionWaits(missions).size, 0))
     }
 
-    /** Review w03-7: a mission the person paused (or Pause all) counts only for the brake's own card. */
+    /**
+     * Review w05-3: the hub reports a paused mission's wait only for the
+     * brake's own card, so the phone shows it even when the mission row was
+     * touched after the brake (the budget raised, a member added).
+     */
     @Test
-    fun a_mission_you_paused_does_not_wait_on_you_for_its_older_question() {
-        val yours = Mission(id = 6, name = "f", state = "paused", updatedAt = 400, waitingOn = MissionWait("question", since = 300))
-        val braked = Mission(id = 7, name = "g", state = "paused", updatedAt = 400, waitingOn = MissionWait("question", since = 400))
-        val active = Mission(id = 8, name = "h", state = "active", updatedAt = 400, waitingOn = MissionWait("question", since = 300))
-        assertEquals(listOf(8L, 7L), missionWaits(listOf(yours, braked, active)).map { it.id })
-        assertNull(yours.personWait)
-        val g = missionGroups(listOf(yours, braked), 500)
-        assertEquals(listOf(6L), g.paused.map { it.id }, "listed as paused, not as waiting")
+    fun a_braked_mission_edited_after_the_brake_still_waits_on_you() {
+        val edited = Mission(id = 6, name = "f", state = "paused", updatedAt = 400, waitingOn = MissionWait("question", since = 300))
+        val quiet = Mission(id = 7, name = "g", state = "paused", updatedAt = 400)
+        assertEquals(listOf(6L), missionWaits(listOf(edited, quiet)).map { it.id })
+        assertEquals(edited.waitingOn, edited.personWait)
+        assertNull(quiet.personWait)
     }
 }

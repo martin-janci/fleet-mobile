@@ -238,10 +238,12 @@ class HubClient(
         }
         val deadline = when (tool) {
             in LONG_POLL_TOOLS -> HUB_LONG_POLL_TIMEOUT_MS
+            MOVE_SESSION_TOOL -> HUB_MOVE_TIMEOUT_MS
             in LIFECYCLE_TOOLS, in LIFECYCLE_JSON_TOOLS -> HUB_LIFECYCLE_TIMEOUT_MS
+            in START_TOOLS -> HUB_START_TIMEOUT_MS
             else -> null
         }
-        val framed = tool in FRAMED_TOOLS || tool in LIFECYCLE_TOOLS || tool in LONG_POLL_TOOLS
+        val framed = tool in FRAMED_TOOLS || tool in LIFECYCLE_TOOLS || tool in LONG_POLL_TOOLS || tool in START_TOOLS
         val result = if (tool in LIFECYCLE_JSON_TOOLS && !framedOnly) {
             // The JSON mount sends nothing until the reply is whole, so the
             // ordinary 45 s idle timeout is what notices a dead connection —
@@ -384,10 +386,12 @@ class HubClient(
 
     /**
      * Whether a hub answers at this base from where the phone is now: one
-     * `GET /healthz`, no credential, [timeoutMs] at most. Any answer below
-     * 500 is a yes (the question is the route to it, not its health); no
-     * answer, or a proxy's 5xx, is a no. For choosing between two addresses
-     * of one hub after pairing (review w18-8).
+     * `GET /healthz`, no credential, [timeoutMs] at most. Only the hub's own
+     * answer is a yes: 200 with its fixed liveness body ([HEALTHZ_BODY]). A
+     * proxy's 401, a redirect to a sign-in page or a router's 404 is another
+     * server at that name, and the token must not be stored for it (review
+     * w41-2). For choosing between two addresses of one hub after pairing
+     * (review w18-8).
      */
     suspend fun reachable(timeoutMs: Long = 5_000): Boolean = try {
         // The request's own deadline, as [send] sets one: the client's
@@ -396,7 +400,8 @@ class HubClient(
             timeout { requestTimeoutMillis = timeoutMs }
             FleetClient.header?.let { header(CLIENT_HEADER, it) }
         }
-        response.status.value < 500
+        // Bounded: whatever answers here is not yet known to be the hub.
+        response.status.value == 200 && response.textWithin(HEALTHZ_BODY.length + 16).trim() == HEALTHZ_BODY
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -1255,12 +1260,18 @@ class HubClient(
      * `set` is "replace with nothing" to a stricter reader than today's, and
      * the difference between those two is a fleet's whole chip row.
      */
-    suspend fun quickReplies(set: List<QuickReply>? = null): List<QuickReply> =
+    suspend fun quickReplies(set: List<QuickReply>? = null, expected: List<QuickReply>? = null): List<QuickReply> =
         call(
             "quick_replies",
             buildJsonObject {
                 if (set != null) {
                     put("set", json.encodeToJsonElement(ListSerializer(QuickReply.serializer()), set))
+                    // The list this edit was made on: E_CONFLICT if another
+                    // device saved since. A hub from before the argument
+                    // ignores it (last writer wins, as before).
+                    if (expected != null) {
+                        put("expected", json.encodeToJsonElement(ListSerializer(QuickReply.serializer()), expected))
+                    }
                 }
             },
         ) { json.decodeFromJsonElement(ListSerializer(QuickReply.serializer()), it) }
@@ -3126,15 +3137,31 @@ class HubClient(
          * [FRAMED_TOOLS], and get [HUB_LIFECYCLE_TIMEOUT_MS] instead of the
          * ordinary deadline, which would give up on a clone that is going fine.
          *
-         * `work_link` is here whole, not per action: `start` and `resume`
-         * create a session (a worktree, perhaps a clone) and the hub bounds
-         * the tool at `Deadline::Lifecycle`. A quick `confirm` riding the
-         * same mount costs nothing but the framing. `ensure_operator` is
-         * `Deadline::Lifecycle` on the hub too: the first call starts Claude.
+         * `ensure_operator` is `Deadline::Lifecycle` on the hub too: the
+         * first call starts Claude. The tools that start a session are in
+         * [START_TOOLS], with the hub's longer bound.
          */
-        val LIFECYCLE_TOOLS = setOf(
+        /**
+         * Tools the hub bounds at `Deadline::Start` (`START_CAP`, 900 s): a
+         * start may clone the repository, add the worktree and run the
+         * project's setup, each on its own clock. Framed like
+         * [LIFECYCLE_TOOLS], under [HUB_START_TIMEOUT_MS]: at the lifecycle
+         * deadline the phone dropped a start the hub then finished, the first
+         * message was never sent, and a second Create made a parallel
+         * checkout (review w49-2).
+         *
+         * `work_link` is here whole, not per action: `start`, `resume` and
+         * `run` create a session and the hub bounds the tool as one. A quick
+         * `confirm` riding the same mount costs nothing but the framing; the
+         * 45 s idle timeout still notices a dead socket.
+         */
+        val START_TOOLS = setOf(
             "new_session",
+            "new_shell_session",
+            "rewind_conversation",
             "work_link",
+        )
+        val LIFECYCLE_TOOLS = setOf(
             "ensure_operator",
             // Sign in again (reviews w02-8 / w12-6): each login action runs
             // tmux on the host over SSH, `Deadline::Lifecycle` on the hub.
@@ -3144,7 +3171,6 @@ class HubClient(
             // runs on a host over SSH, some for minutes — a restore of many
             // sessions, a recreate, a move. Left on the ordinary deadline they
             // gave up at 45 s on work the hub was still doing.
-            "rewind_conversation",
             "spawn_review",
             "recreate_session",
             "repair_session",
@@ -3155,7 +3181,6 @@ class HubClient(
             "usage_report",
             "delete_worktree",
             "move_session",
-            "new_shell_session",
             // Routines (redesign 8.9): `Deadline::Lifecycle` on the hub,
             // because `run_now` starts a session.
             "routines",
@@ -3282,6 +3307,9 @@ private const val WORK_SEARCH_LIMIT = 50
 /** Hits of one `search`: a screenful and a little more. */
 private const val SEARCH_LIMIT = 20
 
+/** What the hub's `GET /healthz` answers, trimmed (claude-fleet `mcp/mod.rs` `HEALTHZ_BODY`). */
+internal const val HEALTHZ_BODY = "fleet-hub ok"
+
 internal const val HUB_CALL_TIMEOUT_MS = 45_000L
 
 /** [HubError.Transport.kind] of a socket that went silent past its idle timeout, on every engine. */
@@ -3296,8 +3324,20 @@ internal const val HUB_CONNECT_TIMEOUT_MS = 15_000L
  */
 internal const val HUB_LIFECYCLE_TIMEOUT_MS = 330_000L
 
+/**
+ * `move_session`'s own deadline: the hub lets a move run for 900 s (it copies
+ * a repository, a transcript and the Claude state between hosts) and the
+ * desktop waits 15 minutes for it. On the lifecycle deadline the phone gave
+ * up at 330 s on a move the hub then finished without it (review w09-6).
+ */
+internal const val HUB_MOVE_TIMEOUT_MS = 930_000L
+private const val MOVE_SESSION_TOOL = "move_session"
+
 /** The deadline for a call the hub bounds at `LONG_POLL_CAP` (660 s): half a minute above it. */
 internal const val HUB_LONG_POLL_TIMEOUT_MS = 690_000L
+
+/** The deadline for a call the hub bounds at `START_CAP` (900 s, `Deadline::Start`): half a minute above it. */
+internal const val HUB_START_TIMEOUT_MS = 930_000L
 
 /**
  * How much of one reply this app will read, in bytes.

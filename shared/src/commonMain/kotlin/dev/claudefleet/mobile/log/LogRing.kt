@@ -134,7 +134,7 @@ const val LOG_LINE_MAX_CHARS = 2000
 internal const val LOG_REDACTED = "<redacted>"
 
 private val BEARER = Regex("""(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{8,}""")
-private val KEY_VALUE = Regex("""(?i)\b([A-Za-z_]*(?:token|password|passwd|secret))=[^\s&,;"']+""")
+private val KEY_VALUE = Regex("""(?i)\b([A-Za-z_]*(?:token|password|passwd|secret))=(?:"[^"]*"|'[^']*'|["']?[^\s&,;"']+)""")
 private val JSON_VALUE = Regex("""(?i)("[A-Za-z_]*(?:token|password|passwd|secret)"\s*:\s*")[^"]*""")
 private val LONG_RUN = Regex("""[A-Za-z0-9_]{32,}""")
 

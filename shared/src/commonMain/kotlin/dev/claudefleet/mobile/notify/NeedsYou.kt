@@ -184,6 +184,14 @@ internal val SessionRow.notifyKey: String?
     }
 
 private fun reasonOf(key: String): String = key.substringBefore('#')
+
+/**
+ * The attention reason a remembered [key] stands for: the fact of a
+ * fact-blocked row (`host_down|waiting#ab12` → `host_down`), else the reason
+ * before the dialog's hash. The notify rules are asked with this, never with
+ * the key (review w05-2).
+ */
+internal fun reasonOfKey(key: String?): String? = key?.substringBefore('|')?.substringBefore('#')?.ifEmpty { null }
 private fun questionOf(key: String?): String? = key?.substringAfter('#', "")?.ifEmpty { null }
 
 /**

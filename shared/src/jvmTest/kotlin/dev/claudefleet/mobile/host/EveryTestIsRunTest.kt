@@ -18,8 +18,8 @@ import kotlin.test.assertEquals
  * correctly — which is exactly why the eye slides over it.
  *
  * The rule is narrow on purpose: a function is a test when its **name looks
- * like a sentence** — `lower_case_with_underscores`, the convention every test
- * in this repository follows — and it sits inside a file under a test source
+ * like a sentence** — `words_with_underscores`, the convention nearly every
+ * test in this repository follows — and it sits inside a file under a test source
  * set. Helpers (`private fun row(...)`, `fun TestScope.viewModel(...)`) are
  * camelCase and are not touched. So the gate has one way to be wrong in each
  * direction, and both are cheap: a helper named with underscores would have to
@@ -159,7 +159,11 @@ class EveryTestFunctionIsAnnotatedTest {
          * what separates a test's name from a helper's camelCase one. The
          * receiver form (`fun TestScope.viewModel(`) cannot match, because a
          * dot is not in the character class.
+         *
+         * Capitals count as name characters: 57 tests here carry one
+         * (`sendCommand_delivers_…`, `…_is_E_NOTFOUND_…`), and a lower-case
+         * class did not match them at all (review w42-3).
          */
-        val SENTENCE_NAMED = Regex("""\bfun\s+([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*\(""")
+        val SENTENCE_NAMED = Regex("""\bfun\s+([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\s*\(""")
     }
 }
