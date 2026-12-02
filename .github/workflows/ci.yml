@@ -86,8 +86,12 @@ jobs:
           sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"
           sdkmanager --list_installed
 
+      # On APOLLO ~/.gradle (dependencies, build cache) stays on disk between
+      # runs, so the GHA cache restore and save are skipped there.
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: ${{ runner.environment == 'self-hosted' }}
 
       # `build`, not a pair of hand-picked task names.
       #
