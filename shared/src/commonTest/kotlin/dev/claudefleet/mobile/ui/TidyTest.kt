@@ -7,6 +7,7 @@ import dev.claudefleet.mobile.model.ProjectRow
 import dev.claudefleet.mobile.model.ReopenedWork
 import dev.claudefleet.mobile.model.SessionRow
 import dev.claudefleet.mobile.model.TidyApplyItem
+import dev.claudefleet.mobile.model.TidyApplyResult
 import dev.claudefleet.mobile.model.TidyCandidate
 import dev.claudefleet.mobile.model.TidyReport
 import dev.claudefleet.mobile.net.HubCapabilities
@@ -151,6 +152,55 @@ class TidyTest {
         vm.apply().join()
         runCurrent()
         assertTrue(work.applied.isEmpty())
+    }
+
+    /** Review w40-5: the view model outlives the sheet; a second visit starts clean too. */
+    @Test
+    fun reopening_tidy_forgets_the_earlier_ticks_and_choices() = runTest {
+        val work = FakeWorkActions()
+        work.tidyAnswer = TidyReport(candidates = listOf(linkedDone, merged))
+        val vm = TidyViewModel(TidyFleet(tools), work, backgroundScope, canWrite = true)
+        vm.open().join()
+        runCurrent()
+        vm.toggle(4)
+        vm.choose(1, TidyChoice.Archive)
+        vm.close()
+        vm.open().join()
+        runCurrent()
+        assertEquals(emptySet(), vm.state.value.ticked)
+        assertEquals(emptyMap(), vm.state.value.chosen)
+    }
+
+    /** Review w40-4: a kill is worded from what the hub did, without its token. */
+    @Test
+    fun a_kill_the_hub_only_asked_for_is_not_called_killed() {
+        val asked = TidyApplyResult(sessionId = 1, action = "kill", ok = true, outcome = "safe_kill_requested")
+        val killed = TidyApplyResult(sessionId = 2, action = "safe_kill", ok = true, outcome = "killed")
+        val archived = TidyApplyResult(sessionId = 3, action = "archive", ok = true, outcome = "archived")
+        assertEquals("Asked to finish and close", tidyOutcomeLine(asked, undone = false))
+        assertEquals("Killed", tidyOutcomeLine(killed, undone = false))
+        assertEquals("Archived", tidyOutcomeLine(archived, undone = false))
+        assertEquals("✓ Asked 1 to close, killed 1, archived 1", tidyDoneLine(listOf(asked, killed, archived), emptySet()))
+    }
+
+    /** Review w40-6: a hub that confirms kills still takes the archives and snoozes of the same Apply. */
+    @Test
+    fun a_kill_that_needs_a_yes_on_the_hub_does_not_hold_back_the_rest() = runTest {
+        val work = FakeWorkActions()
+        work.tidyConfirmsKills = true
+        work.tidyAnswer = TidyReport(candidates = listOf(unlinkedIdle, merged))
+        val vm = TidyViewModel(TidyFleet(tools), work, backgroundScope, canWrite = true)
+        vm.open().join()
+        runCurrent()
+        vm.choose(2, TidyChoice.SafeKill)
+        vm.toggle(4)
+        vm.apply().join()
+        runCurrent()
+        val results = vm.state.value.results!!
+        assertEquals(listOf(4L to true, 2L to false), results.map { it.sessionId to it.ok })
+        assertEquals("Could not kill: needs a yes on the hub", tidyOutcomeLine(results.last(), undone = false))
+        assertEquals(listOf("archive"), work.applied.last().map { it.action })
+        assertEquals(null, vm.state.value.error)
     }
 
     @Test

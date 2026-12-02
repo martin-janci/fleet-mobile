@@ -98,6 +98,15 @@ actual fun QrScannerView(
     // thread-safe and does not need to be: CameraX calls it on this executor.
     val executor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(executor) { onDispose { executor.shutdown() } }
+    // The binding is to the activity, which outlives this screen: without an
+    // unbind the camera (and its indicator) stays on for as long as the app
+    // is in front (review w37-1). Only the scanner uses the camera.
+    DisposableEffect(context) {
+        onDispose {
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({ runCatching { future.get().unbindAll() } }, mainExecutor)
+        }
+    }
 
     val analyzer = remember { QrAnalyzer { code -> scanned(code) } }
 

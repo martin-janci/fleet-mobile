@@ -7,6 +7,7 @@ import dev.claudefleet.mobile.model.TidyApplyItem
 import dev.claudefleet.mobile.model.TidyApplyResult
 import dev.claudefleet.mobile.model.TidyCandidate
 import dev.claudefleet.mobile.net.HubCapabilities
+import dev.claudefleet.mobile.net.HubError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -95,7 +96,15 @@ class TidyViewModel(
     }.stateIn(scope, SharingStarted.Eagerly, TidyUiState())
 
     fun open(): Job = scope.launch {
-        local.update { it.copy(open = true, results = null, error = null, resultNames = emptyMap(), sent = emptyMap(), undone = emptySet(), pending = emptySet()) }
+        // A new visit starts with nothing ticked: the view model outlives the
+        // sheet, and an hour-old tick under "Nothing is ticked" would be
+        // applied unseen (review w40-5).
+        local.update {
+            it.copy(
+                open = true, results = null, error = null, resultNames = emptyMap(), sent = emptyMap(), undone = emptySet(), pending = emptySet(),
+                ticked = emptySet(), chosen = emptyMap(),
+            )
+        }
         read()
     }
 
@@ -124,7 +133,19 @@ class TidyViewModel(
         val names = l.candidates.associate { c -> c.sessionId to (c.label?.takeIf { it.isNotBlank() } ?: c.tmuxName) }
         local.update { it.copy(applying = true, error = null) }
         try {
-            val results = actions.tidyApply(items)
+            val results = try {
+                actions.tidyApply(items)
+            } catch (e: HubError.Tool) {
+                // A hub that confirms destructive actions refuses the whole
+                // batch for one kill, before anything is applied, and the
+                // phone cannot answer its confirmation. The bookkeeping goes
+                // again on its own; each kill is a row that says why not
+                // (review w40-6).
+                val (kills, rest) = items.partition { it.action == TidyChoice.Kill.wire || it.action == TidyChoice.SafeKill.wire }
+                if (e.code != "E_CONFIRM_REQUIRED" || kills.isEmpty()) throw e
+                (if (rest.isEmpty()) emptyList() else actions.tidyApply(rest)) +
+                    kills.map { TidyApplyResult(sessionId = it.sessionId, action = it.action, ok = false, error = TIDY_NEEDS_YES) }
+            }
             local.update {
                 it.copy(
                     applying = false,
@@ -213,7 +234,10 @@ class TidyViewModel(
                 // person did with theirs.
                 val ticked = report.candidates.filter { c -> c.sessionId in known && c.sessionId in l.ticked }
                     .mapTo(HashSet()) { it.sessionId }
-                l.copy(loading = false, candidates = report.candidates, ticked = ticked, reopened = reopened)
+                // A choice the candidate no longer offers (Archive once it is archived) is not sent.
+                val offered = report.candidates.associate { it.sessionId to tidyChoices(it) }
+                val chosen = l.chosen.filter { (id, choice) -> choice in offered[id].orEmpty() }
+                l.copy(loading = false, candidates = report.candidates, ticked = ticked, chosen = chosen, reopened = reopened)
             }
         } catch (e: CancellationException) {
             throw e

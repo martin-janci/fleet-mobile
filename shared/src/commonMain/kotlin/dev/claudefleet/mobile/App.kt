@@ -47,6 +47,7 @@ import dev.claudefleet.mobile.data.AppSession
 import dev.claudefleet.mobile.data.HubWizardDrafts
 import dev.claudefleet.mobile.data.WizardDrafts
 import dev.claudefleet.mobile.data.AuthState
+import dev.claudefleet.mobile.model.orgOf
 import dev.claudefleet.mobile.model.PrFeedback
 import dev.claudefleet.mobile.model.planApprovedPrompt
 import dev.claudefleet.mobile.model.planSaid
@@ -298,6 +299,8 @@ import dev.claudefleet.mobile.ui.DiscardSheet
 import dev.claudefleet.mobile.ui.newSessionTyped
 import dev.claudefleet.mobile.ui.worktreeGone
 import dev.claudefleet.mobile.ui.NewSessionViewModel
+import dev.claudefleet.mobile.ui.quickRepliesEditable
+import dev.claudefleet.mobile.ui.StartFrom
 import dev.claudefleet.mobile.ui.WizardStep
 import dev.claudefleet.mobile.ui.PairScreen
 import dev.claudefleet.mobile.ui.PairViewModel
@@ -928,9 +931,14 @@ fun App(container: AppContainer) {
                 val auth by container.session.state.collectAsState()
 
                 LaunchedEffect(container) { container.session.restore() }
+                val restoreScope = rememberWorkScope()
                 // Whether the app is on screen, for the automatic update: it
                 // installs only once the app has left (14.18).
                 LifecycleStartEffect(container) {
+                    // A store that refused at start-up (the iOS Keychain on a
+                    // launch before the first unlock) left the splash up: read
+                    // again now the person is here (review w38-3).
+                    if (container.session.state.value == AuthState.Unknown) restoreScope.launch { container.session.restore() }
                     container.updates.setForeground(true)
                     onStopOrDispose { container.updates.setForeground(false) }
                 }
@@ -1011,18 +1019,23 @@ fun App(container: AppContainer) {
                         if (paired != null) {
                             PairedScreen(paired, onContinue = container.session::pairedSeen, notifier = container.notifier, unreached = container.session.unreachedEcho)
                         } else {
-                            FleetRoute(container, state.credentials, fleetCheck = fleetCheck, onFleetCheckDone = { fleetCheck = false })
-                            // This phone's lock (redesign 14.11): over the fleet
-                            // until the check passes, once per start of the app.
+                            // This phone's lock (redesign 14.11): instead of the
+                            // fleet until the check passes, once per start of the
+                            // app. The fleet is not composed under it: a sheet is
+                            // a window of its own, so a mission or routine tap
+                            // would open above the lock and take presses there
+                            // (review w36-1). The tap's request waits in the
+                            // container and is taken once the fleet composes.
                             val gate = rememberBiometricGate()
                             val lockOn by container.phone.lock.collectAsState()
                             val unlocked by container.phone.unlocked.collectAsState()
                             val locked = lockShown(lockOn, unlocked, gate.available)
-                            // Back on the lock does nothing: under it, it would pop
-                            // a screen nobody can see (review r09 F8).
+                            // Back on the lock does nothing (review r09 F8).
                             BackHandler(enabled = locked) {}
                             if (locked) {
                                 PhoneLockScreen(gate, onUnlocked = container.phone::unlock)
+                            } else {
+                                FleetRoute(container, state.credentials, fleetCheck = fleetCheck, onFleetCheckDone = { fleetCheck = false })
                             }
                         }
                     }
@@ -1417,8 +1430,11 @@ private fun FleetRoute(
     // The screen comes back after Android killed the process in the
     // background (review w17-7): the platform's saved state, so a fresh
     // launch still starts on the first tab. No secret is in it.
-    var savedNav by rememberSaveable(credentials.hub, credentials.token.hashCode()) { mutableStateOf("") }
-    val nav = remember(credentials.hub, credentials.token) { Navigator().also { if (savedNav.isNotEmpty()) it.restore(savedNav) } }
+    // On the token alone: a new pairing always brings a new one, while the
+    // hub's address changed in Settings (the same fleet) keeps the person on
+    // the Settings screen they saved it from (review w05-6).
+    var savedNav by rememberSaveable(credentials.token.hashCode()) { mutableStateOf("") }
+    val nav = remember(credentials.token) { Navigator().also { if (savedNav.isNotEmpty()) it.restore(savedNav) } }
     LaunchedEffect(nav) { nav.screen.collect { savedNav = nav.saved() } }
     val screen by nav.screen.collectAsState()
     val tab by nav.tab.collectAsState()
@@ -1659,7 +1675,10 @@ private fun FleetRoute(
     }
     // The hub stopped serving the Work view (or a reconnect found an older
     // hub): the tab leaves the bar, and the app leaves the tab.
-    LaunchedEffect(workState.available) { if (!workState.available) nav.workUnavailable() }
+    // Only once this connection's catalog is read: at a cold start it is empty,
+    // and a restored Work screen would be dropped on the first frame (w05-1).
+    val catalogRead = repository.capabilities.collectAsState().value.tools.isNotEmpty()
+    LaunchedEffect(workState.available, catalogRead) { nav.served(catalogRead, work = workState.available, files = true) }
     // The Files tab (claude-fleet file downloads): drawn when the hub keeps
     // downloads, following `download:changed` only while it is showing.
     val fileHandoff = rememberFileHandoff()
@@ -1675,7 +1694,7 @@ private fun FleetRoute(
         )
     }
     val filesState by files.state.collectAsState()
-    LaunchedEffect(filesState.available) { if (!filesState.available) nav.filesUnavailable() }
+    LaunchedEffect(filesState.available, catalogRead) { nav.served(catalogRead, work = true, files = filesState.available) }
     val hosts = remember(repository, scope) { HostsViewModel(repository, scope, container.hostActions) }
     val settings = remember(container, scope) {
         SettingsViewModel(container.session, scope, container.appVersion, container.versionActions)
@@ -2474,7 +2493,9 @@ private fun FleetRoute(
                     val guideUsage by repository.accountUsage.collectAsState()
                     val page = fleet.pages.firstOrNull { it.id == current.pageId }
                     if (page == null) {
-                        LaunchedEffect(current) { nav.back() }
+                        // A restored Guide waits for the pages read; only a
+                        // read that lacks the page backs out (review w05-1).
+                        if (fleet.loaded) LaunchedEffect(current) { nav.back() }
                     } else {
                         GuideScreen(
                             page = page,
@@ -2549,6 +2570,7 @@ private fun FleetRoute(
             val todayOverlay by today.state.collectAsState()
             val todaySessions by repository.sessions.collectAsState()
             val todayAccess by repository.access.collectAsState()
+            val todayOrg by sessions.orgFilter.collectAsState()
             if (todayOverlay.open) {
                 TodaySheet(
                     state = todayOverlay,
@@ -2565,7 +2587,9 @@ private fun FleetRoute(
                         onOpenMission = { id: Long -> today.close(); missions.openOne(id); Unit }.takeIf { missionsState.available },
                     ),
                     // Waiting on me is the Inbox's own list, so the counts agree.
-                    waitingNow = inboxRows(todaySessions, todayAccess),
+                    // Cut to the Sessions list's org filter, as the digest
+                    // beside it is (review w40-3).
+                    waitingNow = inboxRows(todaySessions, todayAccess).let { rows -> todayOrg?.let { org -> rows.filter { it.orgOf == org } } ?: rows },
                     nowSeconds = epochSeconds(),
                     // The header's count is the badge's own (review w09-6).
                     needYou = needYouCount(
@@ -2950,9 +2974,15 @@ private fun NewSessionRoute(
     var typedMessage by rememberSaveable { mutableStateOf("") }
     var typedBranch by rememberSaveable { mutableStateOf("") }
     var typedName by rememberSaveable { mutableStateOf("") }
+    // The branch's switches with it, or it comes back into a hidden field (review w05-7).
+    var typedNewWorktree by rememberSaveable { mutableStateOf(false) }
+    var typedStartFrom by rememberSaveable { mutableStateOf("") }
     val restored = remember(vm) { Triple(typedMessage, typedBranch, typedName) }
-    LaunchedEffect(vm) { vm.restoreTyped(restored.first, restored.second, restored.third) }
+    val restoredSwitches = remember(vm) { typedNewWorktree to StartFrom.entries.firstOrNull { it.name == typedStartFrom } }
+    LaunchedEffect(vm) { vm.restoreTyped(restored.first, restored.second, restored.third, restoredSwitches.first, restoredSwitches.second) }
     SideEffect {
+        typedNewWorktree = state.newWorktree
+        typedStartFrom = state.startFrom.name
         // A saved state has a size limit; a paste past this is not kept.
         typedMessage = state.firstMessage.takeIf { it.length <= 16_000 }.orEmpty()
         typedBranch = state.branch
@@ -3555,7 +3585,10 @@ private fun SessionRoute(
         onSendCommand = { vm.sendCommand(it) },
         onRelaunchWith = { model, effort -> vm.relaunchWith(model, effort) },
         quickReplies = chips,
-        quickRepliesEditable = caps.quickReplies,
+        // The list is the hub owner's: only a device that may write the
+        // fleet's settings can replace it, and offering "+" to a teammate's
+        // phone ended in a refusal for every edit (review w14-10).
+        quickRepliesEditable = quickRepliesEditable(caps, credentials.canWrite),
         onSendQuick = { vm.sendQuick(it) },
         // Through the view model, not straight at the store: an edit is a hub
         // write that can fail, and the view model is what turns that into the

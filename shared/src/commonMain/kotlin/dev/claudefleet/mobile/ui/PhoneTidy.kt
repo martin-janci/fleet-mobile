@@ -139,7 +139,7 @@ fun PhoneTidySheet(state: TidyUiState, handlers: PhoneTidyHandlers) {
         AlertDialog(
             onDismissRequest = { confirmKills = false },
             title = { Text("Kill ${sessionsWord(state.kills)}?") },
-            text = { Text("A safe kill asks the session to commit and push first; a kill does not wait. Neither deletes the worktree. The other choices you ticked are applied too.") },
+            text = { Text("The hub closes a clean session at once and asks one with uncommitted work to commit and push first. Neither deletes the worktree. The other choices you ticked are applied too.") },
             confirmButton = { DangerTextButton(onClick = { confirmKills = false; h.onApply() }) { Text("Kill and apply") } },
             dismissButton = { TextButton(onClick = { confirmKills = false }) { Text("Cancel") } },
         )

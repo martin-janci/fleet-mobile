@@ -5,6 +5,7 @@ import dev.claudefleet.mobile.net.HubError
 import dev.claudefleet.mobile.net.HubEvent
 import dev.claudefleet.mobile.net.HubEventStream
 import dev.claudefleet.mobile.store.Prefs
+import dev.claudefleet.mobile.notify.seenHubMoved
 import dev.claudefleet.mobile.store.Credentials
 import dev.claudefleet.mobile.store.Secrets
 import dev.claudefleet.mobile.store.SecretsUnavailable
@@ -161,9 +162,19 @@ class AppSession(
         return c.token.takeIf { url.startsWith(c.hub.trimEnd('/') + "/") }
     }
 
-    /** Read the store once at start-up and publish what it held. */
+    /**
+     * Read the store at start-up and publish what it held. A store that
+     * refused to answer (the iOS Keychain before the first unlock) publishes
+     * nothing: the state stays [AuthState.Unknown] (the splash) and the app
+     * reads again when it comes to the front, instead of showing Pair over an
+     * intact credential (review w38-3).
+     */
     suspend fun restore(): AuthState {
-        val stored = secrets.read()
+        val stored = try {
+            secrets.read()
+        } catch (_: SecretsUnavailable) {
+            return _state.value
+        }
         val next = if (stored == null) AuthState.Unpaired else AuthState.Paired(stored)
         _state.value = next
         return next
@@ -293,6 +304,9 @@ class AppSession(
         if (known != null && there != null && known != there) throw HubMoveRefused(HubMoveRefused.ANOTHER_FLEET)
         val next = Credentials(hub = base, token = now.token, name = now.name, mode = now.mode)
         secrets.write(next)
+        // Before the new address is published: a look that follows it must
+        // find the seen sets already its own (review w05-6).
+        prefs?.seenHubMoved(now.hub, base)
         _state.value = AuthState.Paired(next)
         (there ?: known)?.let { fleetSeen(base, it) }
         return next

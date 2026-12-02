@@ -238,6 +238,7 @@ class HubClient(
         }
         val deadline = when (tool) {
             in LONG_POLL_TOOLS -> HUB_LONG_POLL_TIMEOUT_MS
+            MOVE_SESSION_TOOL -> HUB_MOVE_TIMEOUT_MS
             in LIFECYCLE_TOOLS, in LIFECYCLE_JSON_TOOLS -> HUB_LIFECYCLE_TIMEOUT_MS
             in START_TOOLS -> HUB_START_TIMEOUT_MS
             else -> null
@@ -1259,12 +1260,18 @@ class HubClient(
      * `set` is "replace with nothing" to a stricter reader than today's, and
      * the difference between those two is a fleet's whole chip row.
      */
-    suspend fun quickReplies(set: List<QuickReply>? = null): List<QuickReply> =
+    suspend fun quickReplies(set: List<QuickReply>? = null, expected: List<QuickReply>? = null): List<QuickReply> =
         call(
             "quick_replies",
             buildJsonObject {
                 if (set != null) {
                     put("set", json.encodeToJsonElement(ListSerializer(QuickReply.serializer()), set))
+                    // The list this edit was made on: E_CONFLICT if another
+                    // device saved since. A hub from before the argument
+                    // ignores it (last writer wins, as before).
+                    if (expected != null) {
+                        put("expected", json.encodeToJsonElement(ListSerializer(QuickReply.serializer()), expected))
+                    }
                 }
             },
         ) { json.decodeFromJsonElement(ListSerializer(QuickReply.serializer()), it) }
@@ -3316,6 +3323,15 @@ internal const val HUB_CONNECT_TIMEOUT_MS = 15_000L
  * the connection went.
  */
 internal const val HUB_LIFECYCLE_TIMEOUT_MS = 330_000L
+
+/**
+ * `move_session`'s own deadline: the hub lets a move run for 900 s (it copies
+ * a repository, a transcript and the Claude state between hosts) and the
+ * desktop waits 15 minutes for it. On the lifecycle deadline the phone gave
+ * up at 330 s on a move the hub then finished without it (review w09-6).
+ */
+internal const val HUB_MOVE_TIMEOUT_MS = 930_000L
+private const val MOVE_SESSION_TOOL = "move_session"
 
 /** The deadline for a call the hub bounds at `LONG_POLL_CAP` (660 s): half a minute above it. */
 internal const val HUB_LONG_POLL_TIMEOUT_MS = 690_000L

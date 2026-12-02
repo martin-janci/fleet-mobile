@@ -255,4 +255,37 @@ class AppLifecycleTest {
         val deliver = activity.substringAfter("private fun deliver(", "").substringBefore("override fun")
         assertTrue("container.onOpenRoutine(it, hub)" in deliver)
     }
+
+    /**
+     * Reviews w36-1, w37-1..5, held by the source since no device runs here:
+     * the fleet is not composed under the lock (a sheet is a window above
+     * it), the scanner unbinds the camera when it leaves, a Retry needs this
+     * install's token, a refused `startForeground` does not crash the
+     * restart, the ongoing notice keeps its trouble line, and `shown` is
+     * touched under its lock only.
+     */
+    @Test
+    fun the_lock_the_camera_and_the_service_hold_their_fixes() {
+        val paired = app.substringAfter("val locked = lockShown(lockOn, unlocked, gate.available)", "").substringBefore("@Composable")
+        assertTrue(Regex("""if \(locked\) \{\s+PhoneLockScreen\(gate, onUnlocked = container\.phone::unlock\)\s+\} else \{\s+FleetRoute\(""").containsMatchIn(paired))
+        val before = app.substringBefore("val locked = lockShown(lockOn, unlocked, gate.available)").takeLast(1_500)
+        assertTrue("FleetRoute(" !in before, "the fleet composed before the lock decides would sit under it")
+
+        val scanner = Repo.file("shared/src/androidMain/kotlin/dev/claudefleet/mobile/ui/scan/QrScanner.android.kt").readText()
+        assertTrue(Regex("""onDispose \{\s+val future = ProcessCameraProvider\.getInstance\(context\)\s+future\.addListener\(\{ runCatching \{ future\.get\(\)\.unbindAll\(\) \} \}""").containsMatchIn(scanner))
+
+        val deliver = activity.substringAfter("private fun deliver(", "").substringBefore("override fun")
+        assertTrue("intent.action == NeedsYouService.ACTION_RETRY && NeedsYouService.isOwnTap(this, intent)" in deliver)
+        assertTrue("setAction(ACTION_RETRY).putExtra(EXTRA_TAP_TOKEN, tapToken(this))" in service)
+
+        val start = service.substringAfter("override fun onStartCommand(", "").substringBefore("override fun onDestroy")
+        assertTrue(Regex("""try \{\s+ServiceCompat\.startForeground\(""").containsMatchIn(start))
+        assertTrue("catch (_: RuntimeException)" in start && "return START_NOT_STICKY" in start)
+        assertTrue("ongoing(trouble)" in start)
+
+        val uses = service.lines().filter { Regex("""\bshown\b""").containsMatchIn(it) && "private val shown" !in it && !it.trim().startsWith("*") && !it.trim().startsWith("//") }
+        val summarize = service.substringAfter("private fun summarize() = synchronized(shown) {", "").substringBefore("\n    }\n")
+        assertTrue(summarize.isNotEmpty())
+        for (line in uses) assertTrue("synchronized(shown)" in line || line in summarize, "outside the lock: $line")
+    }
 }

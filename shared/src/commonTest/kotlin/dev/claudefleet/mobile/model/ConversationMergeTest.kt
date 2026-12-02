@@ -194,15 +194,33 @@ class ConversationMergeTest {
     /** r5-09-3: after a turn ends the window is two turns; the cut copy of the previous one is that held turn. */
     @Test
     fun a_cut_copy_of_the_previous_turn_is_folded_into_it() {
-        val s = ConvTurn(prompt = "s", at = "t10", endedAt = "t19", promptUuid = "u1", items = listOf(ConvItem.Text("all of s")))
+        val s = ConvTurn(prompt = "s", at = "t10", endedAt = "t19", promptUuid = "u1", items = listOf(ConvItem.Text("head of s"), ConvItem.Text("tail of s")))
         val t = ConvTurn(prompt = "t", at = "t20", endedAt = "t21", promptUuid = "u2", items = listOf(ConvItem.Text("t1")))
         val cut = ConvTurn(at = "t17", endedAt = "t19", items = listOf(ConvItem.Text("tail of s")))
         val merged = conversation(s, t).appending(conversation(cut, t.copy(endedAt = "t25"), truncated = true), narrowed = true)
 
         assertEquals(listOf("s", "t"), merged.turns.map { it.prompt })
-        assertEquals(listOf("all of s"), merged.turns[0].items.map { it.label }, "unchanged: the fuller held items stay")
+        assertEquals(listOf("head of s", "tail of s"), merged.turns[0].items.map { it.label }, "unchanged: the fuller held items stay")
         assertEquals("t25", merged.turns[1].endedAt)
         assertFalse(merged.truncated)
+    }
+
+    /**
+     * Review w05-5: a tool's result moves no `ended_at` (only an assistant
+     * entry does), so the same stamp can still carry a fresher tail: the held
+     * head stays and the read's items replace the same number at the end.
+     */
+    @Test
+    fun a_cut_copy_with_the_same_stamp_still_brings_its_fresher_tail() {
+        val live = ConvTurn(
+            prompt = "fix it", at = "t10", endedAt = "t15", promptUuid = "u1",
+            items = listOf(ConvItem.Text("head"), ConvItem.Text("tool running")),
+        )
+        val cut = ConvTurn(at = "t14", endedAt = "t15", items = listOf(ConvItem.Text("tool done")))
+        val merged = conversation(live).appending(conversation(cut, truncated = true), narrowed = true)
+
+        assertEquals(listOf("head", "tool done"), merged.turns.single().items.map { it.label })
+        assertEquals("fix it", merged.turns.single().prompt)
     }
 
     /** r5-09-5: a cut turn that does not fold replaces only a cut turn held LAST, never one further up. */

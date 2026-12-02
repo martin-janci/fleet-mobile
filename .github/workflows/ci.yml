@@ -362,7 +362,7 @@ jobs:
 
       # The binary that ships is iosArm64, Release, and until this step it was
       # linked for the first time by testflight.yml on the stable tag, minutes
-      # after release.yml had published the APK for it (review w42-6). The
+      # after release.yml had published the APK for it (reviews w42-6, w38-9). The
       # Kotlin/Native link only: no Xcode, no signing, no team, no device SDK.
       - name: Link the release framework for a device
         run: |

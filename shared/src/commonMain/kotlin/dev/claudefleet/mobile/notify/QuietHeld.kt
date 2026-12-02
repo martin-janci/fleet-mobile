@@ -32,8 +32,29 @@ fun Prefs.holdForQuiet(sessionId: Long) {
     if (sessionId !in held) putStringList(QUIET_HELD_PREF, (held + sessionId).map { it.toString() })
 }
 
+/** The sessions the summary now up counted, so it comes down once none of them waits (review w05-8). */
+internal const val QUIET_SUMMARIZED_PREF = "notify.quiet_summarized"
+
+/** [sessionId] got an alert of its own: the summary no longer counts it (review w05-8). */
+fun Prefs.unholdForQuiet(sessionId: Long) {
+    val held = quietHeld()
+    if (sessionId in held) putStringList(QUIET_HELD_PREF, (held - sessionId).map { it.toString() })
+}
+
 /**
- * The summary owed now, against [waiting] (session id → its attention reason,
+ * Whether the summary that is up has nothing left to say: every session it
+ * counted stopped waiting (answered here or elsewhere). True once; the
+ * platform then takes the summary down.
+ */
+fun Prefs.quietSummaryOver(waiting: Map<Long, String?>): Boolean {
+    val counted = getStringList(QUIET_SUMMARIZED_PREF).mapNotNull { it.toLongOrNull() }
+    if (counted.isEmpty() || counted.any { waiting[it] != null }) return false
+    putStringList(QUIET_SUMMARIZED_PREF, emptyList())
+    return true
+}
+
+/**
+ * The summary owed now, against [waiting] (session id → its remembered key or bare attention reason,
  * null or absent: it no longer waits): how many held sessions still wait and
  * would be posted at this [minute]. Those are forgotten, as are the held ones
  * that stopped waiting or that a switch now holds back; the ones quiet hours
@@ -42,9 +63,12 @@ fun Prefs.holdForQuiet(sessionId: Long) {
 fun Prefs.quietSummaryDue(waiting: Map<Long, String?>, minute: Int = localMinuteOfDay()): Int? {
     val held = quietHeld()
     if (held.isEmpty()) return null
-    val due = held.filter { id -> waiting[id] != null && notifyAllows(waiting[id], minute) }
-    val keep = held.filter { id -> waiting[id] != null && heldByQuietHours(waiting[id], minute) }
+    // The values are the seen map's keys (`reason#hash`, `fact|own`), not bare reasons.
+    val reasons = held.associateWith { reasonOfKey(waiting[it]) }
+    val due = held.filter { id -> reasons[id] != null && notifyAllows(reasons[id], minute) }
+    val keep = held.filter { id -> reasons[id] != null && heldByQuietHours(reasons[id], minute) }
     putStringList(QUIET_HELD_PREF, keep.map { it.toString() })
+    if (due.isNotEmpty()) putStringList(QUIET_SUMMARIZED_PREF, due.map { it.toString() })
     return due.size.takeIf { it > 0 }
 }
 

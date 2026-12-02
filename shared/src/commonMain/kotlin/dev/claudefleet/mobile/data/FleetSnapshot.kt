@@ -131,16 +131,26 @@ val SNAPSHOT_PAYLOAD_FIELDS: List<String> =
 internal val PING_PAYLOAD_FIELDS: List<String> = listOf("claude_version_at", "health")
 
 /**
+ * The keys of a `session:event` frame ([timelineFrame]) and of a
+ * `session:conversations` one that no row declares: the session they are
+ * about and the entry's detail. Without them the projection sent
+ * `{"id":…,"kind":…}`, and the handover status and the open session's
+ * refresh on a timeline entry never fired (review w06-new-1).
+ */
+internal val TIMELINE_PAYLOAD_FIELDS: List<String> = listOf("session_id", "detail")
+
+/**
  * What the stream asks the hub for with `?fields=`: [SNAPSHOT_PAYLOAD_FIELDS],
  * the keys of a `start:progress` frame ([StartProgress]), derived the same
- * way, and [PING_PAYLOAD_FIELDS]. `?fields=` is one list for every frame, so
+ * way, [PING_PAYLOAD_FIELDS] and [TIMELINE_PAYLOAD_FIELDS]. `?fields=` is one list for every frame, so
  * a progress frame projected to the row fields alone would arrive as `{}`.
  */
 val STREAM_PAYLOAD_FIELDS: List<String> =
     (
         SNAPSHOT_PAYLOAD_FIELDS +
             StartProgress.serializer().descriptor.let { d -> (0 until d.elementsCount).map { d.getElementName(it) } } +
-            PING_PAYLOAD_FIELDS
+            PING_PAYLOAD_FIELDS +
+            TIMELINE_PAYLOAD_FIELDS
     )
         .distinct()
         .sorted()
@@ -198,8 +208,14 @@ fun HubEvent.Row.sessionId(): Long? = when {
     !name.startsWith("session:") -> null
     name == "session:event" ->
         if (payload.text("kind") == "mcp_call") null else payload.number("session_id")
+    // Not a row: it says the session's list of conversations changed ([conversationsSessionId]).
+    name == "session:conversations" -> null
     else -> payload.number("id")
 }
+
+/** The session whose conversations a `session:conversations` frame says changed (`{"session_id": n}`), or null. */
+fun HubEvent.Row.conversationsSessionId(): Long? =
+    if (name == "session:conversations") payload.number("session_id") else null
 
 /**
  * A `work:*` frame: what makes the Work view re-read. `work:changed`

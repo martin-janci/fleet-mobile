@@ -67,3 +67,30 @@ internal fun moveOutcomeOf(element: JsonElement, decode: (kotlinx.serialization.
         else -> (decode(MovedWire.serializer(), element) as MovedWire).let { MoveOutcome.Moved(it.target, it.sourceKilled, it.warnings) }
     }
 }
+
+/**
+ * The move-when-idle a session's timeline ([SessionEvent], newest first) still
+ * has armed: its newest `session_move_waiting`, unless a
+ * `session_move_wait_ended` came after it. The same reading as the desktop's
+ * `unresolvedWait` (claude-fleet `timeline.ts`), so a wait armed earlier (on
+ * this phone before the screen was left, or elsewhere) is shown and can be
+ * cancelled (review w09-7).
+ */
+fun unresolvedMoveWait(events: List<SessionEvent>): MoveOutcome.Waiting? {
+    for (e in events) {
+        when (e.kind) {
+            "session_move_wait_ended" -> return null
+            "session_move_waiting" -> {
+                val d = try {
+                    e.detail?.let { kotlinx.serialization.json.Json.parseToJsonElement(it) } as? JsonObject
+                } catch (_: Exception) {
+                    null
+                } ?: return null
+                val toHost = (d["to_host"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                val deadline = (d["deadline_unix"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0
+                return MoveOutcome.Waiting(toHost, deadline)
+            }
+        }
+    }
+    return null
+}

@@ -282,9 +282,11 @@ class TicketsViewModel(
             }
             f.copy(lists = if (next == TicketList.defaults) emptySet() else next)
         }
-        // Archived is read only once it is picked.
+        // Archived is read only once it is picked, and each time it is: an
+        // archive made from the other lists since the last read is not in
+        // the copy held (review w40-8).
         val l = local.value
-        if (list == TicketList.ARCHIVED && l.open && l.filters.shows(list) && l.sections.none { it.view == list.wire }) {
+        if (list == TicketList.ARCHIVED && l.open && l.filters.shows(list)) {
             local.update { it.copy(loading = true) }
             scope.launch { read(listOf(list)) }
         }
@@ -371,18 +373,23 @@ class TicketsViewModel(
         if (reference.isEmpty()) return null
         if (!isTicketReference(reference)) return searchWords(reference)
         if (!fleet.capabilities.value.has(WORK, LOOKUP)) return null
+        // An answer that lands after the sheet was closed belongs to no
+        // sheet: it would be there on reopening, over an empty query (review w40-9).
+        val asked = closes
         return scope.launch {
             local.update { it.copy(busy = true, error = null, found = null) }
             try {
                 val ticket = actions.lookup(reference)
                 fleet.rememberTickets(listOf(ticket))
-                local.update { it.copy(found = ticket) }
-                select(ticket)
+                if (closes == asked) {
+                    local.update { it.copy(found = ticket) }
+                    select(ticket)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 if (t is HubError.Tool && t.isUnknownAction()) fleet.actionMissing(WORK, LOOKUP)
-                local.update { it.copy(error = friendlyWork(t)) }
+                if (closes == asked) local.update { it.copy(error = friendlyWork(t)) }
             } finally {
                 local.update { it.copy(busy = false) }
             }
@@ -391,16 +398,17 @@ class TicketsViewModel(
 
     private fun searchWords(words: String): Job? {
         if (!fleet.capabilities.value.has(WORK, TICKETS)) return null
+        val asked = closes
         return scope.launch {
             local.update { it.copy(busy = true, error = null, found = null, matches = emptyList()) }
             try {
                 val found = actions.searchTickets(words)
                 fleet.rememberTickets(found)
-                local.update { it.copy(matches = found) }
+                if (closes == asked) local.update { it.copy(matches = found) }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                local.update { it.copy(error = friendlyWork(t)) }
+                if (closes == asked) local.update { it.copy(error = friendlyWork(t)) }
             } finally {
                 local.update { it.copy(busy = false) }
             }

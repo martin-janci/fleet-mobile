@@ -123,6 +123,20 @@ class ForbiddenAccountsTest {
         )
     }
 
+    /** Review w43-4: the org a new session would have, as `org_for_new_session` decides it. */
+    @Test
+    fun a_new_session_s_org_is_the_best_rule_on_that_host_else_the_host_s_org() {
+        val p = ProjectRow(3, owner = "acme", repo = "api")
+        val clientVm = OrgDirectory(rules = listOf(OrgRule(id = 5, orgId = 1, owner = "acme")), hostOrg = mapOf("client-vm" to 2))
+        assertEquals(1, clientVm.orgForNewSession(p, "client-vm"), "a rule matches: the host's org does not count")
+        val bound = OrgDirectory(rules = listOf(OrgRule(id = 5, orgId = 2, owner = "acme", hostAlias = "vm1")))
+        assertEquals(2, bound.orgForNewSession(p, "vm1"), "a host-bound rule counts on its host")
+        assertNull(bound.orgForNewSession(p, "vm2"), "and only there")
+        val both = OrgDirectory(rules = listOf(OrgRule(id = 5, orgId = 1, owner = "acme"), OrgRule(id = 6, orgId = 2, owner = "acme", hostAlias = "vm1")))
+        assertEquals(2, both.orgForNewSession(p, "vm1"), "host-bound outranks the same rule without a host")
+        assertEquals(7, OrgDirectory(hostOrg = mapOf("vm1" to 7)).orgForNewSession(p, "vm1"), "no rule: the host's org")
+    }
+
     /** Review w09-9: a login a conflict names is picked after every other, and still when it is all there is. */
     @Test
     fun a_conflicted_login_ranks_last_in_every_pick() {

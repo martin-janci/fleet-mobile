@@ -206,8 +206,14 @@ data class HubCapabilities(
     /** Archiving a session from its ⋮ menu (`work_link { action: archive }`). */
     val archiveSession: Boolean get() = has(WORK_LINK, "archive")
 
-    /** Moving a session to another host. */
-    val moveSession: Boolean get() = MOVE_SESSION in tools
+    /**
+     * Moving a session to another host. The sheet's preview is a dry run on a
+     * tap, and a wait is cancelled with `when`: a hub from before either
+     * argument ignores it and moves the session, so both must be listed
+     * (review w09-8; the desktop refuses the same hub).
+     */
+    val moveSession: Boolean
+        get() = MOVE_SESSION in tools && accepts(MOVE_SESSION, "dry_run") && accepts(MOVE_SESSION, "when")
 
     /** Adding a project and a host's worktrees. */
     val addProject: Boolean get() = ADD_PROJECT in tools
@@ -376,6 +382,15 @@ data class HubCapabilities(
 
     /** Fleet settings can be written as this device (`set_setting`); the hub still refuses an untrusted one. */
     val setSetting: Boolean get() = SET_SETTING in tools
+
+    /**
+     * Whether this device may replace the fleet's quick replies. The hub
+     * lists the one read/write tool to everyone but lets only the owner's
+     * (or a fleet admin's) device write, the same devices it serves the
+     * fleet's settings pages and `set_setting` to; a teammate's or an
+     * org-bound phone reads the chips and is shown no editor (review w14-10).
+     */
+    val quickRepliesWrite: Boolean get() = quickReplies && fleetSettings && setSetting
 
     /**
      * The keys the full-screen agent's bar may press in a pane (redesign

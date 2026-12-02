@@ -62,6 +62,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,6 +88,8 @@ import dev.claudefleet.mobile.model.fenced
 import dev.claudefleet.mobile.model.fieldMissing
 import dev.claudefleet.mobile.model.formAnswerPrompt
 import dev.claudefleet.mobile.model.formDefaults
+import dev.claudefleet.mobile.model.restoreFormValues
+import dev.claudefleet.mobile.model.saveFormValues
 import dev.claudefleet.mobile.model.orderedOptions
 import dev.claudefleet.mobile.model.pickLine
 import dev.claudefleet.mobile.model.splitRich
@@ -885,15 +888,24 @@ private fun StepsCard(block: UiBlock.Steps, raw: String) {
  * title (the phone has no room for the desktop's wizard chrome, and a reply
  * form is short). Submitting puts the answers in the composer.
  */
+private val FormValuesSaver = Saver<Map<String, JsonElement>, String>(save = { saveFormValues(it) }, restore = { restoreFormValues(it) })
+
+private val NumberTextSaver = Saver<Map<String, String>, String>(
+    save = { saveFormValues(it.mapValues { (_, v) -> JsonPrimitive(v) }) },
+    restore = { restoreFormValues(it).mapNotNull { (k, v) -> (v as? JsonPrimitive)?.content?.let { t -> k to t } }.toMap() },
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FormCard(form: ReplyForm, raw: String) {
     val live = LocalCardsLive.current
     val fill = LocalComposerFill.current.takeIf { live }
     val colors = MaterialTheme.colorScheme
-    var values by remember(raw) { mutableStateOf(formDefaults(form)) }
+    // Saved like `sent` below: the item leaves the lazy list when it scrolls
+    // off, and a plain `remember` then came back as the defaults (review w36-3).
+    var values by rememberSaveable(raw, stateSaver = FormValuesSaver) { mutableStateOf(formDefaults(form)) }
     // The text of each number field as typed, so "1." is not reformatted under the thumb.
-    var numberText by remember(raw) { mutableStateOf(mapOf<String, String>()) }
+    var numberText by rememberSaveable(raw, stateSaver = NumberTextSaver) { mutableStateOf(mapOf<String, String>()) }
     var sent by rememberSaveable(raw) { mutableStateOf(false) }
     val shown = visibleFields(form, values)
     val badNumbers = shown.flatMap { it.second }.filter { it.type == "number" && numberText[it.name]?.let { t -> t.isNotBlank() && parseNumber(it, t) == null } == true }

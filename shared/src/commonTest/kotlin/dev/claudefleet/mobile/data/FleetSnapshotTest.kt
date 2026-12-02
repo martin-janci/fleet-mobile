@@ -536,6 +536,15 @@ class FleetSnapshotTest {
             )
         }
 
+        // Review w06-new-1: the timeline and conversations frames name their session in `session_id`.
+        val entry = project(row("session:event", """{"id":2125930,"session_id":21340,"kind":"handover_written","detail":"note written"}"""))
+        assertEquals(TimelineFrame(21340, "handover_written", "note written"), entry.timelineFrame())
+        assertEquals(21340L, entry.sessionId())
+        val convs = project(row("session:conversations", """{"session_id":21340}"""))
+        assertEquals(21340L, convs.conversationsSessionId())
+        assertEquals(null, convs.sessionId(), "not a row")
+        assertEquals(null, entry.conversationsSessionId())
+
         val empty = FleetSnapshot()
         val frames = listOf(
             row("session:created", sessionPayload(id = 1)),

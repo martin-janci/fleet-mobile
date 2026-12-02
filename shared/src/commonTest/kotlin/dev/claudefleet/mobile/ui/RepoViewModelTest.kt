@@ -63,7 +63,11 @@ private class Repo : RepoActions {
         calls += "tree"
         return RepoTree(listOf("src/Main.kt", "src/test/MainTest.kt", "README.md"))
     }
-    override suspend fun file(sessionId: Long, path: String) = FileContent(path, "hello")
+    var failFile = false
+    override suspend fun file(sessionId: Long, path: String): FileContent {
+        if (failFile) throw IllegalStateException("no such file")
+        return FileContent(path, "hello")
+    }
 }
 
 private class Downloads : DownloadActions {
@@ -146,6 +150,44 @@ class RepoViewModelTest {
         assertEquals("log:50", repo.calls.last())
         assertEquals(51, vm.state.value.log?.size)
         assertTrue(vm.state.value.logEnd)
+    }
+
+    /** Review w40-1: a commit made since page 1 shifts the hub's window; a repeated hash would crash the keyed list. */
+    @Test
+    fun an_overlapping_log_page_adds_no_commit_twice() = runTest {
+        val repo = Repo()
+        repo.logPages = ArrayDeque(listOf(List(50) { Commit(hash = "h$it") }, List(50) { Commit(hash = "h${it + 49}") }))
+        val vm = RepoViewModel(S, RepoFleet(ALL_REPO), repo, Downloads(), backgroundScope, canWrite = true)
+        runCurrent()
+        vm.select(RepoTab.History).join()
+        runCurrent()
+        vm.moreLog().join()
+        runCurrent()
+        val hashes = vm.state.value.log.orEmpty().map { it.hash }
+        assertEquals(hashes.distinct(), hashes)
+        assertEquals(99, hashes.size)
+        assertFalse(vm.state.value.logEnd, "a full page: there may be more")
+    }
+
+    /** Review w40-7 / w40-10: a double tap stacks one view; a read that fails steps back with the banner. */
+    @Test
+    fun a_view_opens_once_and_a_failed_read_leaves_no_blank_pane() = runTest {
+        val repo = Repo()
+        val vm = RepoViewModel(S, RepoFleet(ALL_REPO), repo, Downloads(), backgroundScope, canWrite = true)
+        runCurrent()
+        vm.openFile("README.md").join()
+        vm.openFile("README.md").join()
+        runCurrent()
+        assertEquals(1, vm.state.value.views.size)
+        vm.back()
+        repo.failFile = true
+        vm.openFile("gone.kt").join()
+        runCurrent()
+        assertTrue(vm.state.value.views.isEmpty())
+        assertNotNull(vm.state.value.error)
+        assertFalse(opensFile(listOf(ChangedFile("gone.kt", "deleted")), "gone.kt"))
+        assertTrue(opensFile(listOf(ChangedFile("a.kt", "M")), "a.kt"))
+        assertTrue(opensFile(null, "a.kt"))
     }
 
     @Test

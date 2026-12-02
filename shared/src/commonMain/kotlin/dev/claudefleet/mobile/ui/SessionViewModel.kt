@@ -880,9 +880,15 @@ class SessionViewModel(
                             // Settings the token can read win; where it may
                             // not (not listed, or `get_settings` refused), the
                             // hub's `fleet_health.writing_help` answers
-                            // (review w19-2). Neither: unknown, so off.
+                            // (review w19-2). Neither (a hub from before
+                            // `writing_help`): the rule that hub was served
+                            // with, offered until it refuses as off — "off"
+                            // took Tune from a phone whose hub has it on
+                            // (review w05-4). The answer is final for the
+                            // connection; only a failed read is tried again.
                             (if (caps.fleetSettings) actions.promptTuneOn() else null)
                                 ?: actions.writingHelpOn()?.let { PROMPT_TUNE_SETTING in it }
+                                ?: true
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
@@ -1070,6 +1076,9 @@ class SessionViewModel(
         // is already drawn.
         refreshQuickReplies()
         loadConversations()
+        // The hub recorded a conversation without changing the row (review
+        // w06-w17-6): the picker's list is read again.
+        scope.launch { fleet.conversationChanges.filter { it == sessionId }.collect { loadConversations() } }
         requestRead(first = true)
     }
 
@@ -2773,9 +2782,9 @@ private const val TUNE_SETTING_RETRY_MS = 2_000L
 /**
  * Tune prompt is on for this hub: it lists `session_prompt_tune`, and the
  * fleet's `work.prompt_tune` is known to be on — from the settings where this
- * token reads them, else from `fleet_health.writing_help` (review w19-2).
- * Unknown is off, as on the desktop; a refusal as off turns it off until the
- * next connection.
+ * token reads them, else from `fleet_health.writing_help` (review w19-2), else
+ * (an older hub that sends neither) until the hub refuses it (review w05-4).
+ * Not yet read is off; a refusal as off turns it off until the next connection.
  */
 internal fun promptTuneOn(caps: HubCapabilities, setting: Boolean?): Boolean =
     caps.promptTune && setting == true

@@ -46,6 +46,28 @@ class QuietHeldTest {
         assertEquals("1 session needs you", quietSummaryTitle(1))
     }
 
+    /** Review w05-2: the seen map holds keys (`reason#hash`, `fact|own`), and a held fact stays held. */
+    @Test
+    fun the_summary_reads_the_reason_out_of_a_remembered_key() {
+        val prefs = FakePrefs()
+        // Quiet at night, but needs-you is let through.
+        prefs.writeFleetNotify(mapOf(NOTIFY_PHONE to "needs_you,blocked", NOTIFY_QUIET_HOURS to "22:00-07:00", NOTIFY_QUIET_EXCEPT to "needs_you"))
+        assertEquals("host_down", reasonOfKey("host_down|waiting#ab12"))
+        assertEquals("waiting", reasonOfKey("waiting#ab12"))
+        assertEquals("host_down", reasonOfKey("host_down|"))
+        assertNull(reasonOfKey(null))
+        prefs.holdForQuiet(1L)
+        val waiting = mapOf(1L to "host_down|waiting#ab12")
+        assertNull(prefs.quietSummaryDue(waiting, night), "a held host_down does not ring as needs-you")
+        assertEquals(setOf(1L), prefs.quietHeld())
+        assertEquals(1, prefs.quietSummaryDue(waiting, morning))
+        // A dialog's key is still its reason.
+        prefs.writeFleetNotify(mapOf(NOTIFY_PHONE to "needs_you", NOTIFY_QUIET_HOURS to "22:00-07:00", NOTIFY_QUIET_EXCEPT to ""))
+        prefs.holdForQuiet(2L)
+        assertNull(prefs.quietSummaryDue(mapOf(2L to "waiting#cd34"), night))
+        assertEquals(1, prefs.quietSummaryDue(mapOf(2L to "waiting#cd34"), morning))
+    }
+
     @Test
     fun nothing_held_still_waiting_says_nothing() {
         val prefs = FakePrefs()

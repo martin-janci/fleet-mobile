@@ -785,7 +785,12 @@ fun SessionScreen(
             if (!wide && !fullScreen) tabs?.let { SessionTabRow(it) }
             // The test phones the session holds or waits for: under the tabs, on every one of them.
             if (!fullScreen) SessionDeviceStrip(devices, state.nowSeconds, devicesHandlers)
-            val pane = tabs?.selected?.takeIf { it != SessionTab.Conversation && !wide }
+            // Turned upright, the tab put back is decided here, in this frame:
+            // the effect above selects it a frame later, and a first frame on
+            // the side tab dropped the conversation branch, emptying a
+            // half-filled form and folding every opened row (review w36-2).
+            val shownTab = if (!wide && wasWide) uprightTab?.takeIf { tabs != null && it in tabs.tabs } ?: tabs?.selected else tabs?.selected
+            val pane = shownTab?.takeIf { it != SessionTab.Conversation && !wide }
             if (tabs != null && pane != null) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (pane) {

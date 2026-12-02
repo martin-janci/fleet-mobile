@@ -40,6 +40,8 @@ import dev.claudefleet.mobile.notify.heldByQuietHours
 import dev.claudefleet.mobile.notify.holdForQuiet
 import dev.claudefleet.mobile.notify.localMinuteOfDay
 import dev.claudefleet.mobile.notify.quietSummaryDue
+import dev.claudefleet.mobile.notify.quietSummaryOver
+import dev.claudefleet.mobile.notify.unholdForQuiet
 import dev.claudefleet.mobile.notify.quietSummaryTitle
 import dev.claudefleet.mobile.notify.QUIET_SUMMARY_TEXT
 import dev.claudefleet.mobile.notify.androidNotificationsNote
@@ -92,12 +94,24 @@ class NeedsYouService : Service() {
         // Started through `startForegroundService` (Later is a foreground
         // PendingIntent), so the system wants `startForeground` within seconds
         // whatever happens next — even on the way out.
-        ServiceCompat.startForeground(
-            this,
-            ONGOING_ID,
-            ongoing(),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
-        )
+        // A START_STICKY restart while the app is off screen is no exemption
+        // on Android 12+: `startForeground` throws there, and uncaught it
+        // would crash the process again on every restart (review w37-3). The
+        // next launch, boot or app update starts the watch, as they do after
+        // any other refused background start.
+        try {
+            ServiceCompat.startForeground(
+                this,
+                ONGOING_ID,
+                // The trouble line the watch last wrote, not a fresh "Watching
+                // the fleet" over an outage that still lasts (review w37-4).
+                ongoing(trouble),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+            )
+        } catch (_: RuntimeException) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // The stored choice, read here and not assumed: a Later tapped after
         // "Notify me" was turned off, or a START_STICKY restart, must not
         // bring the watcher back against it.
@@ -167,6 +181,8 @@ class NeedsYouService : Service() {
         // Every alert this watch posts names its hub, so a tap on one left up
         // after a re-pair cannot open the same id on another hub (review w16-1).
         hub = credentials.hub
+        // A previous credential's trouble line is not this one's.
+        trouble = null
         val fleet = container.repository(credentials, this)
         fleet.start()
         // The ongoing notice says when the watch cannot do its job — the hub
@@ -180,6 +196,7 @@ class NeedsYouService : Service() {
             fleet.status.collect { status ->
                 downSince = if (status is ConnectionStatus.Connected) null else downSince ?: (System.currentTimeMillis() / 1000)
                 val line = watchingNotice(status, downSince)
+                trouble = line
                 if (line != said) {
                     said = line
                     manager(this@NeedsYouService).notify(ONGOING_ID, ongoing(line))
@@ -194,6 +211,8 @@ class NeedsYouService : Service() {
             while (true) {
                 delay(QUIET_LOOK_MS)
                 val seen = memory.getStringSet(SEEN, null)?.let { decodeSeen(it.toList()) } ?: continue
+                // Everyone the summary counted was answered: it comes down (review w05-8).
+                if (container.prefs.quietSummaryOver(seen)) manager(this@NeedsYouService).cancel(QUIET_SUMMARY_ID)
                 val count = container.prefs.quietSummaryDue(seen) ?: continue
                 if (!AppVisibility.foreground) postQuietSummary(count)
             }
@@ -208,7 +227,11 @@ class NeedsYouService : Service() {
                     is NeedsYouAlert -> if (!AppVisibility.foreground) {
                         val minute = localMinuteOfDay()
                         when {
-                            container.prefs.notifyAllows(event.reason, minute) -> post(event)
+                            container.prefs.notifyAllows(event.reason, minute) -> {
+                                post(event)
+                                // Said on its own: not counted in the summary again (review w05-8).
+                                container.prefs.unholdForQuiet(event.sessionId)
+                            }
                             // Held by quiet hours: said in the summary when they end.
                             container.prefs.heldByQuietHours(event.reason, minute) -> container.prefs.holdForQuiet(event.sessionId)
                         }
@@ -219,8 +242,16 @@ class NeedsYouService : Service() {
             }
     }
 
-    /** The sessions with a notification up, for the group's summary. */
+    /**
+     * The sessions with a notification up, for the group's summary. Touched
+     * from the watch (Default) and from `onStartCommand` (main, Later), so
+     * every use holds its lock (review w37-5).
+     */
     private val shown = linkedMapOf<Long, String>()
+
+    /** The ongoing notice's trouble line as the watch last wrote it; null while it watches (review w37-4). */
+    @Volatile
+    private var trouble: String? = null
 
     /** The hub the current watch is for, carried by every alert's taps ([EXTRA_HUB]). */
     @Volatile
@@ -232,7 +263,7 @@ class NeedsYouService : Service() {
      * or another channel's (the update's).
      */
     private fun withdrawAll() {
-        shown.clear()
+        synchronized(shown) { shown.clear() }
         withdrawAlerts(this)
     }
 
@@ -243,7 +274,7 @@ class NeedsYouService : Service() {
      * person turned it off and on) found nothing there and did nothing.
      */
     private fun withdraw(sessionId: Long) {
-        shown.remove(sessionId)
+        synchronized(shown) { shown.remove(sessionId) }
         manager(this).cancel(TAG_SESSION, alertId(sessionId))
         summarize()
     }
@@ -252,7 +283,7 @@ class NeedsYouService : Service() {
      * One summary over the group — "3 sessions need you" — so ten waiting
      * agents are one heads-up and a list, not ten.
      */
-    private fun summarize() {
+    private fun summarize() = synchronized(shown) {
         val m = manager(this)
         // An alert the person tapped (auto-cancel) or swiped away left
         // without telling [shown]: count only what is still showing.
@@ -260,7 +291,7 @@ class NeedsYouService : Service() {
         shown.keys.retainAll { alertId(it) in showing }
         if (shown.size < 2) {
             m.cancel(SUMMARY_ID)
-            return
+            return@synchronized
         }
         val style = NotificationCompat.InboxStyle()
         shown.values.forEach { style.addLine(it) }
@@ -306,7 +337,9 @@ class NeedsYouService : Service() {
         val retry = PendingIntent.getActivity(
             this,
             alert.sessionId.toInt(),
-            Intent(open).setAction(ACTION_RETRY),
+            // Only this install knows the token: the launcher activity is
+            // exported, so the action alone proves nothing (review w37-2).
+            Intent(open).setAction(ACTION_RETRY).putExtra(EXTRA_TAP_TOKEN, tapToken(this)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val later = PendingIntent.getForegroundService(
@@ -348,7 +381,7 @@ class NeedsYouService : Service() {
         val n = builder.build()
         // One per session: a session that needs you again replaces its own.
         manager(this).notify(TAG_SESSION, alertId(alert.sessionId), n)
-        shown[alert.sessionId] = "${c.title} — ${alert.text}"
+        synchronized(shown) { shown[alert.sessionId] = "${c.title} — ${alert.text}" }
         summarize()
     }
 
@@ -525,6 +558,32 @@ class NeedsYouService : Service() {
         const val EXTRA_ROUTINE_ID = "dev.claudefleet.mobile.ROUTINE_ID"
         /** A failure notification's Retry: open the session and retry it in the app. */
         const val ACTION_RETRY = "dev.claudefleet.mobile.NEEDS_YOU_RETRY"
+        /** What proves a Retry came from this app's own notification (review w37-2). */
+        const val EXTRA_TAP_TOKEN = "dev.claudefleet.mobile.TAP_TOKEN"
+
+        /**
+         * This install's tap token: random, made once, kept in app-private
+         * preferences. A PendingIntent cannot be forged, but an explicit
+         * intent to the exported launcher activity can carry the same action
+         * and session id; it cannot carry this.
+         */
+        fun tapToken(context: Context): String {
+            val prefs = context.getSharedPreferences("notifications", Context.MODE_PRIVATE)
+            prefs.getString(TAP_TOKEN, null)?.let { return it }
+            val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+            val token = bytes.joinToString("") { "%02x".format(it) }
+            prefs.edit().putString(TAP_TOKEN, token).apply()
+            return token
+        }
+
+        /** Whether [intent] carries this install's token. */
+        fun isOwnTap(context: Context, intent: Intent): Boolean {
+            val given = intent.getStringExtra(EXTRA_TAP_TOKEN) ?: return false
+            return java.security.MessageDigest.isEqual(given.toByteArray(), tapToken(context).toByteArray())
+        }
+
+        private const val TAP_TOKEN = "tap_token"
+
         /** The service's own intent for a notification's Later. */
         const val ACTION_LATER = "dev.claudefleet.mobile.NEEDS_YOU_LATER"
         private const val WATCHING = "watching"

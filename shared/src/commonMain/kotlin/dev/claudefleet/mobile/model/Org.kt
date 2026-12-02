@@ -153,16 +153,16 @@ fun OrgDirectory.orgOfProject(project: ProjectRow): Long? {
 }
 
 /**
- * The org a session started now on [host] in [project] would be filed under,
- * as the hub reads it (claude-fleet `Store::org_for_new_session`,
- * `org_of_session`): the most specific rule over EVERY rule that matches,
- * a host-bound one only on its host and one step above its unbound twin,
- * ties to the lower id; the host's own org only when no rule matches (review
- * w43-4). Null when none, and null when it is not knowable here: a path rule
- * that fits everything else could decide it, and [ProjectRow] has no path.
- * With [orgOfProject] this is the hub's `project_orgs_on`.
+ * The org a session started now on [host] in [project] would have, as the
+ * hub decides it (claude-fleet `Store::org_for_new_session`): the best rule
+ * over every rule, a host-bound one only on its host and one rank above the
+ * same rule without a host, ties to the lower id; the host's own org only
+ * when no rule matches. Before this the phone added the host's org always
+ * and host-bound rules never, too strict one way and too lax the other
+ * (review w43-4). Null when a path rule could decide (no base path here) or
+ * nothing applies; null forbids nothing extra, the hub still refuses.
  */
-fun OrgDirectory.orgForNewSession(project: ProjectRow, host: String): Long? {
+fun OrgDirectory.orgForNewSession(project: ProjectRow, host: String?): Long? {
     fun matches(r: OrgRule): Boolean {
         if (r.hostAlias != null && r.hostAlias != host) return false
         if (r.owner != null && (project.owner == "local" || !r.owner.equals(project.owner, ignoreCase = true))) return false
@@ -176,7 +176,8 @@ fun OrgDirectory.orgForNewSession(project: ProjectRow, host: String): Long? {
         r.owner != null -> 1000
         else -> 0
     } + if (r.hostAlias != null) 1 else 0
-    return candidates.sortedWith(compareByDescending<OrgRule>(::rank).thenBy { it.id }).firstOrNull()?.orgId ?: hostOrg[host]
+    return candidates.sortedWith(compareByDescending<OrgRule>(::rank).thenBy { it.id }).firstOrNull()?.orgId
+        ?: host?.let(hostOrg::get)
 }
 
 /**

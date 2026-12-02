@@ -14,7 +14,7 @@ class BackgroundNoteTest {
     @Test
     fun normally_it_says_ios_decides() {
         assertEquals(
-            "iOS decides when to check — often within the hour, sometimes not at all. Keep the app open for prompt alerts.",
+            "iOS decides when to check — often within the hour, sometimes not at all. Keep the app open for prompt alerts. iOS stops checking if you swipe the app away.",
             backgroundNote(notificationsAllowed = true, refreshAvailable = true),
         )
         assertEquals(backgroundNote(true, true), backgroundNote(null, true), "not asked yet reads as the normal case")

@@ -139,6 +139,7 @@ internal class FakeWorkActions : WorkActions {
 
     override suspend fun lookup(keyOrUrl: String): Ticket {
         calls += "lookup $keyOrUrl"
+        lookupGate?.await()
         failLookup?.let { throw it }
         return lookupAnswer
     }
@@ -191,6 +192,8 @@ internal class FakeWorkActions : WorkActions {
     }
     /** Holds a resume until completed (a start over SSH, 10–30 s). */
     var resumeGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    /** Holds a `lookup` on the wire until completed. */
+    var lookupGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
     override suspend fun resume(key: String, hostAlias: String?): SessionRow {
         resumeGate?.await()
@@ -230,6 +233,8 @@ internal class FakeWorkActions : WorkActions {
     val applied = mutableListOf<List<TidyApplyItem>>()
     /** Sessions whose tidy item the hub refuses, until the set changes. */
     var tidyRefuse: Set<Long> = emptySet()
+    /** A hub that confirms destructive actions: a batch with a kill in it is refused whole. */
+    var tidyConfirmsKills = false
     var summaryAnswer = PastWorkSummary(key = "PAY-9", summary = "It fixed the refund rounding.")
 
     override suspend fun tidy(): TidyReport {
@@ -242,6 +247,9 @@ internal class FakeWorkActions : WorkActions {
     override suspend fun tidyApply(items: List<TidyApplyItem>): List<TidyApplyResult> {
         applied += items
         fail?.let { throw it }
+        if (tidyConfirmsKills && items.any { it.action == "kill" || it.action == "safe_kill" }) {
+            throw dev.claudefleet.mobile.net.HubError.Tool("E_CONFIRM_REQUIRED", "confirm on the hub")
+        }
         return items.map {
             val refused = it.sessionId in tidyRefuse
             TidyApplyResult(sessionId = it.sessionId, action = it.action, ok = !refused, error = if (refused) "mercury did not answer" else null)

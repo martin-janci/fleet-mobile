@@ -232,6 +232,10 @@ class FleetRepository(
     private val _timeline = MutableSharedFlow<TimelineFrame>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val timeline: Flow<TimelineFrame> = _timeline.asSharedFlow()
 
+    // Lossy and buffered like `_sessionChanges`: a hint to re-read the picker's list.
+    private val _conversationChanges = MutableSharedFlow<Long>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val conversationChanges: Flow<Long> = _conversationChanges.asSharedFlow()
+
     // Lossy and buffered like `_sessionChanges`: a hint to re-read, never the fact.
     private val _workChanges = MutableSharedFlow<Long>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val workChanges: Flow<Long> = _workChanges.asSharedFlow()
@@ -609,6 +613,7 @@ class FleetRepository(
                                 event.id?.let { lastEventId = it }
                             }
                             event.sessionId()?.let { _sessionChanges.tryEmit(it) }
+                            event.conversationsSessionId()?.let { _conversationChanges.tryEmit(it) }
                             event.timelineFrame()?.let { _timeline.tryEmit(it) }
                             // Any `work:*` frame — `work:changed` above all,
                             // which changes nothing in the snapshot and
