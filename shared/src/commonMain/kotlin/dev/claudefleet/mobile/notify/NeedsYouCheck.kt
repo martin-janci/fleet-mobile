@@ -28,12 +28,26 @@ interface AlertPoster {
     /** Quiet hours ended with [count] held sessions still waiting: one summary for them (review w11-12). */
     fun postQuietSummary(count: Int) {}
 
+    /** None of the sessions the summary counted waits any more: it comes down (review w05-8). */
+    fun withdrawQuietSummary() {}
+
     /** Every alert up: they belong to another hub (review w16-1). */
     fun withdrawAll() {}
 }
 
 /** The seen set the background check and the open app share, in [Prefs]. */
 const val NEEDS_YOU_SEEN: String = "needs_you_seen"
+
+/**
+ * The paired hub moved to another address ([dev.claudefleet.mobile.data.AppSession.moveHub]):
+ * the same fleet and the same ids, so what the looks saw stays theirs. Without
+ * this the next look took the new address for another hub, cleared the seen
+ * sets and took every standing alert down, and its baseline announced none of
+ * them again (review w05-6).
+ */
+fun Prefs.seenHubMoved(from: String, to: String) {
+    if (getStringList(SEEN_HUB).firstOrNull() == from) putStringList(SEEN_HUB, listOf(to))
+}
 
 /**
  * A line that is always written, so "no look yet" (nothing stored) and "the
@@ -70,6 +84,7 @@ fun Prefs.keepSeenForHub(hub: String): Boolean {
     putStringList(ROUTINE_FAILED_SEEN, emptyList())
     putStringList(MISSION_WAIT_SEEN, emptyList())
     putStringList(QUIET_HELD_PREF, emptyList())
+    putStringList(QUIET_SUMMARIZED_PREF, emptyList())
     return true
 }
 
@@ -147,12 +162,14 @@ class NeedsYouCheck(
             val minute = localMinuteOfDay()
             for (alert in alerts) {
                 when {
-                    prefs.notifyAllows(alert.reason, minute) -> poster.post(alert)
+                    // Posted on its own: the summary must not count it again (review w05-8).
+                    prefs.notifyAllows(alert.reason, minute) -> { poster.post(alert); prefs.unholdForQuiet(alert.sessionId) }
                     prefs.heldByQuietHours(alert.reason, minute) -> prefs.holdForQuiet(alert.sessionId)
                 }
             }
             before.filter { (id, reason) -> reason != null && after[id] == null }.keys.forEach(poster::withdraw)
             // Quiet hours over: one word for what they held that still waits (review w11-12).
+            if (prefs.quietSummaryOver(after)) poster.withdrawQuietSummary()
             prefs.quietSummaryDue(after, minute)?.let(poster::postQuietSummary)
         }
         prefs.writeSeen(after)

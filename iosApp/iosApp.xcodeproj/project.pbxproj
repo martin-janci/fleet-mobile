@@ -13,6 +13,7 @@
 		5FE0A10000000000000000B8 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE0A10000000000000000B9 /* AppDelegate.swift */; };
 		5FE0A10000000000000000B6 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE0A10000000000000000B2 /* ContentView.swift */; };
 		5FE0A10000000000000000B7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5FE0A10000000000000000B3 /* Assets.xcassets */; };
+		5FE0A10000000000000000E2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5FE0A10000000000000000E1 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -41,6 +42,7 @@
 		5FE0A10000000000000000B2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		5FE0A10000000000000000B3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5FE0A10000000000000000B4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		5FE0A10000000000000000E1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5FE0A10000000000000000E0 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		5FE0A10000000000000000D0 /* iosAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iosAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5FE0A10000000000000000D1 /* PairLinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairLinkUITests.swift; sourceTree = "<group>"; };
@@ -108,6 +110,7 @@
 				5FE0A10000000000000000B2 /* ContentView.swift */,
 				5FE0A10000000000000000B3 /* Assets.xcassets */,
 				5FE0A10000000000000000B4 /* Info.plist */,
+				5FE0A10000000000000000E1 /* PrivacyInfo.xcprivacy */,
 			);
 			path = iosApp;
 			sourceTree = "<group>";
@@ -233,6 +236,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5FE0A10000000000000000B7 /* Assets.xcassets in Resources */,
+				5FE0A10000000000000000E2 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

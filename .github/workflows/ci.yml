@@ -355,6 +355,13 @@ jobs:
           xcrun simctl list runtimes
           ./gradlew :shared:iosSimulatorArm64Test --stacktrace
 
+      # The device framework, Release: what `testflight.yml` links on a `v*`
+      # tag. Linked here so a device-only or optimiser-only failure shows on
+      # the pull request, not after the Android release of the same tag is
+      # out (review w38-9). Linux compiles the iosArm64 klibs but cannot link.
+      - name: Link the Release framework for a device
+        run: ./gradlew :shared:linkReleaseFrameworkIosArm64 --stacktrace
+
       - name: Kotlin/Native test reports
         if: always()
         uses: actions/upload-artifact@v4

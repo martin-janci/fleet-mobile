@@ -548,6 +548,23 @@ class AppSessionTest {
         assertIs<AuthState.Paired>(full.restore())
     }
 
+    /** Review w38-3: a store that refused for now is not "not paired"; a read once it answers is. */
+    @Test
+    fun a_refused_read_keeps_the_splash_and_a_later_read_restores() = runTest {
+        val store = object : Secrets {
+            var refuse = true
+            override suspend fun read(): Credentials? =
+                if (refuse) throw SecretsUnavailable("refused for now") else Credentials(BASE, "t", "phone", "full")
+            override suspend fun write(credentials: Credentials) = Unit
+            override suspend fun clear() = Unit
+        }
+        val app = session(store) { "" to HttpStatusCode.OK }.first
+        assertIs<AuthState.Unknown>(app.restore())
+        assertIs<AuthState.Unknown>(app.state.value)
+        store.refuse = false
+        assertIs<AuthState.Paired>(app.restore())
+    }
+
     @Test
     fun a_call_made_before_pairing_is_unauthorized_without_reaching_the_network() = runTest {
         val (app, calls, _) = session { "" to HttpStatusCode.OK }

@@ -5,7 +5,6 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -40,11 +39,10 @@ import kotlin.test.assertTrue
  *
  * The three rules under test are the ones the app is built on:
  *
- *  1. **A store that cannot be read reads as "not paired"** rather than
- *     throwing. `AppSession.restore()` has no catch, so anything else here is a
- *     crash on every cold start with no way out but a reinstall. Android was
- *     given this degrade by review finding S2; nothing had ever checked that
- *     iOS behaves the same way.
+ *  1. **A store that cannot be read says so** ([KeychainFailure]) rather than
+ *     reading as "not paired": a launch before the first unlock must not show
+ *     Pair over an intact credential (review w38-3). `AppSession.restore()`
+ *     catches it and keeps the splash.
  *  2. **A store that will not write or clear says so, loudly.** `Secrets.clear`
  *     throws by contract because `AppSession.forget()` publishes `Unpaired` on
  *     the strength of it returning — review finding S3 — and a silent no-op
@@ -94,27 +92,26 @@ class KeychainSecretsTest {
         }
 
     /**
-     * Rule 1. An unreadable store reads as "not paired", and does not throw.
+     * Rule 1. An unreadable store throws [KeychainFailure], and is not "not
+     * paired" (review w38-3).
      *
-     * `AppSession.restore()` is called from a `LaunchedEffect` with no catch, so
-     * a throw here is a crash on the first frame of every cold start. The app
-     * showing Pair is recoverable; the app not starting is not.
+     * `errSecInteractionNotAllowed` on a launch before the first unlock read as
+     * null published Unpaired over an intact credential for the rest of the
+     * process. `AppSession.restore()` catches the refusal and keeps the splash
+     * (`PairingTest`), so this is not a crash on a cold start either.
      */
     @Test
-    fun a_refusing_keychain_reads_as_unpaired_rather_than_throwing() = runTest {
-        assertNull(
-            store().read(),
-            "an unreadable store is the same as an empty one — anything else crashes the app " +
-                "on every cold start, which is the degrade `decodeCredentials` already makes",
-        )
+    fun a_refusing_keychain_read_throws_rather_than_reading_as_unpaired() = runTest {
+        val refusal = assertFailsWith<KeychainFailure>("a refused read is not an empty store") { store().read() }
+        assertEquals(ERR_SEC_NOT_AVAILABLE, refusal.status)
     }
 
     /** And it keeps doing so, rather than failing differently the second time. */
     @Test
     fun reading_a_refusing_keychain_is_repeatable() = runTest {
         val secrets = store()
-        assertNull(secrets.read())
-        assertNull(secrets.read())
+        assertFailsWith<KeychainFailure> { secrets.read() }
+        assertFailsWith<KeychainFailure> { secrets.read() }
     }
 
     /**

@@ -124,7 +124,12 @@ class Credentials(
  * throw.
  */
 interface Secrets {
-    /** The stored credential, or null when this device is not paired. */
+    /**
+     * The stored credential, or null when this device is not paired. May throw
+     * [SecretsUnavailable] when the store refused to answer for now (the iOS
+     * Keychain before the phone's first unlock): that is not "not paired"
+     * (review w38-3).
+     */
     suspend fun read(): Credentials?
 
     /** Replace whatever is stored. */
@@ -145,9 +150,11 @@ interface Secrets {
  * The secure store refused an operation that must not fail quietly.
  *
  * Carries a description of *what* failed and never the value involved — the
- * same rule the platform implementations follow. A failed [Secrets.read] is not
- * one of these: an unreadable store reads as "not paired", because that degrade
- * is recoverable and a crash on every cold start is not.
+ * same rule the platform implementations follow. A [Secrets.read] may throw
+ * one when the store refused for now (iOS); `AppSession.restore()` catches it
+ * and keeps the splash, so it is never a crash on a cold start. A store that
+ * cannot be opened at all (Android's lost Keystore key) still reads as "not
+ * paired".
  */
 open class SecretsUnavailable(message: String) : Exception(message)
 
