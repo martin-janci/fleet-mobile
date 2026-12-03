@@ -12,6 +12,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import dev.claudefleet.mobile.update.UpdateMode
 import dev.claudefleet.mobile.update.UpdatePhase
 import kotlinx.coroutines.CoroutineScope
@@ -131,7 +132,12 @@ internal object UpdateNotices {
     fun waiting(context: Context, version: String) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(SEEN, null) == version) return
-        prefs.edit().putString(SEEN, version).apply()
+        // Said only when Android will show it: with notifications off the
+        // post goes nowhere (and throws nothing), and a version marked said
+        // was then never announced once they were allowed (review w37-8).
+        if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            prefs.edit().putString(SEEN, version).apply()
+        }
         post(
             context,
             "Update $version is ready",

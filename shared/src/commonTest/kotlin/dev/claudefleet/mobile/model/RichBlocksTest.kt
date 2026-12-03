@@ -254,4 +254,18 @@ class RichBlocksTest {
     fun fenced_picks_a_fence_no_backtick_run_inside_can_close() {
         assertEquals("`````json\na ```` b\n`````", fenced("json", "a ```` b"))
     }
+
+    /** Review w36-3: a reply form's answers survive the saved state's round trip. */
+    @Test
+    fun a_forms_answers_round_trip_through_the_saved_state() {
+        val values = mapOf(
+            "env" to JsonPrimitive("staging"),
+            "count" to JsonPrimitive(3),
+            "ok" to JsonPrimitive(true),
+            "tags" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("a"), JsonPrimitive("b"))),
+        )
+        assertEquals(values, restoreFormValues(saveFormValues(values)))
+        assertEquals(emptyMap(), restoreFormValues("not json"))
+        assertEquals(emptyMap(), restoreFormValues("[1]"))
+    }
 }

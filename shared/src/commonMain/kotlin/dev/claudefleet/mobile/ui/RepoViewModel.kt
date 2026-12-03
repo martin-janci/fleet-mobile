@@ -13,6 +13,7 @@ import dev.claudefleet.mobile.model.ProjectRow
 import dev.claudefleet.mobile.model.RepoTree
 import dev.claudefleet.mobile.model.SessionRow
 import dev.claudefleet.mobile.model.fold
+import dev.claudefleet.mobile.model.gitStatusLetter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,6 +39,19 @@ sealed interface RepoView {
     data class CommitDiff(val hash: String, val path: String, val diff: FileDiff? = null) : RepoView
     data class File(val path: String, val content: FileContent? = null) : RepoView
 }
+
+/** Whether the view's payload has been read. */
+internal val RepoView.loaded: Boolean
+    get() = when (this) {
+        is RepoView.Diff -> diff != null
+        is RepoView.CommitView -> detail != null
+        is RepoView.CommitDiff -> diff != null
+        is RepoView.File -> content != null
+    }
+
+/** Whether a diff of [path] offers Open file: not for a file the change deleted, which has nothing to open (review w40-10). */
+internal fun opensFile(changes: List<ChangedFile>?, path: String): Boolean =
+    changes?.firstOrNull { it.path == path }?.let { gitStatusLetter(it.status) != "D" } ?: true
 
 data class RepoUiState(
     val session: SessionRow? = null,
@@ -189,7 +203,16 @@ class RepoViewModel(
         if (local.value.logEnd || local.value.loading) return@launch
         guarded {
             val page = actions.log(sessionId, skip = held.size)
-            local.update { it.copy(log = held + page, logEnd = page.size < LOG_PAGE) }
+            // The hub skips from the current HEAD: every commit made since the
+            // first page shifts the window, and the page then starts with
+            // commits already listed. The list is keyed by hash, and a
+            // repeated key closes the app (review w40-1). Against the list as
+            // it is now, not as it was before the call.
+            local.update { l ->
+                val now = l.log ?: held
+                val have = now.mapTo(HashSet()) { it.hash }
+                l.copy(log = now + page.filter { have.add(it.hash) }, logEnd = page.size < LOG_PAGE)
+            }
         }
     }
 
@@ -213,8 +236,18 @@ class RepoViewModel(
     }
 
     private fun open(view: RepoView): Job = scope.launch {
+        // A double tap must not stack the same view twice: Back would then
+        // seem to do nothing once (review w40-7).
+        if (local.value.views.lastOrNull()?.sameAs(view) == true) return@launch
         local.update { it.copy(views = it.views + view, error = null) }
         reopen(view)
+        // A read that failed leaves nothing to draw (a deleted file, a commit
+        // that is gone): step back with the banner, not onto a blank pane
+        // (review w40-10).
+        local.update { l ->
+            val top = l.views.lastOrNull()
+            if (l.error != null && top != null && top.sameAs(view) && !top.loaded) l.copy(views = l.views.dropLast(1)) else l
+        }
     }
 
     /** Read [view]'s payload and put it in place of the entry for the same thing. */

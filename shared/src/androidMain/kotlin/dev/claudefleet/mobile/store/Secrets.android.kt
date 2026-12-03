@@ -48,9 +48,37 @@ class AndroidSecrets(
      * treated as an empty one, which is the same degrade `decodeCredentials`
      * already makes for an unreadable *value*.
      */
-    @Suppress("DEPRECATION")
-    private val prefs: SharedPreferences? by lazy {
+    private val prefs: SharedPreferences? get() = opened ?: synchronized(this) { opened ?: create()?.also { opened = it } }
+
+    /**
+     * The opened store. Not a `lazy`: that kept one failed open for the life
+     * of the process, so a single Keystore error at the first read (the
+     * service started at boot) showed Pair over a good credential until the
+     * process died (review w37-6). A failure is asked again on the next call.
+     */
+    @Volatile
+    private var opened: SharedPreferences? = null
+
+    /**
+     * The store, for a write. One that will not open (the Keystore key is
+     * gone, or the file is corrupt) is never going to: nobody can read what
+     * it holds, and the credential about to be written replaces it anyway. So
+     * the file is deleted and the store made anew, once — otherwise every
+     * pairing spent its code, minted a device on the hub, and then failed to
+     * save, for ever (review w37-6). Only a write does this: a read must not
+     * destroy a credential over an error that may pass.
+     */
+    private fun prefsForWrite(): SharedPreferences? = prefs ?: run {
         try {
+            appContext.deleteSharedPreferences(fileName)
+        } catch (_: Exception) {
+        }
+        prefs
+    }
+
+    @Suppress("DEPRECATION")
+    private fun create(): SharedPreferences? {
+        return try {
             val masterKey = MasterKey.Builder(appContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()
@@ -81,7 +109,7 @@ class AndroidSecrets(
 
     override suspend fun write(credentials: Credentials) {
         withContext(Dispatchers.IO) {
-            val store = prefs ?: throw SecretsUnavailable("the secure store could not be opened")
+            val store = prefsForWrite() ?: throw SecretsUnavailable("the secure store could not be opened")
             // `commit`, not `apply`: `write` is a suspending function whose
             // caller is entitled to believe the credential is on disk when it
             // returns. `apply` would return before the write landed.

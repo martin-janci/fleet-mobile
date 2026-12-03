@@ -875,8 +875,9 @@ class HubClientTest {
 
         assertEquals("/mcp", calls.path(0))
         val timeout = calls.requests.single().getCapabilityOrNull(HttpTimeoutCapability)
-        assertEquals(HUB_LIFECYCLE_TIMEOUT_MS, timeout?.requestTimeoutMillis)
-        assertTrue(HUB_LIFECYCLE_TIMEOUT_MS > 300_000L, "at or under the hub's own cap would cut a clone short")
+        assertEquals(HUB_START_TIMEOUT_MS, timeout?.requestTimeoutMillis, "the hub's Deadline::Start, not its lifecycle cap (review w49-2)")
+        assertTrue(HUB_START_TIMEOUT_MS > 900_000L, "at or under the hub's own cap would cut a clone short")
+        assertTrue(HUB_LIFECYCLE_TIMEOUT_MS > 300_000L)
         assertEquals(HUB_CALL_TIMEOUT_MS, timeout?.socketTimeoutMillis, "the keep-alive, not a longer idle, holds the socket")
     }
 
@@ -1341,7 +1342,8 @@ class HubClientTest {
         hub.addProject("h", cloneUrl = "https://github.com/o/r")
 
         val deadlines = calls.requests.map { it.getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis }
-        assertEquals(listOf<Long?>(HUB_LIFECYCLE_TIMEOUT_MS, HUB_LONG_POLL_TIMEOUT_MS), deadlines)
+        // A rewind is `Deadline::Start` on the hub since 21a973a (review w49-2).
+        assertEquals(listOf<Long?>(HUB_START_TIMEOUT_MS, HUB_LONG_POLL_TIMEOUT_MS), deadlines)
         assertTrue(HUB_LONG_POLL_TIMEOUT_MS > 660_000L, "at or under the hub's own cap would cut a clone short")
     }
 
@@ -1380,7 +1382,7 @@ class HubClientTest {
         hub.workTickets("mine") // an ordinary read, for contrast
 
         assertEquals("/mcp", calls.path(0))
-        assertEquals(HUB_LIFECYCLE_TIMEOUT_MS, calls.requests[0].getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis)
+        assertEquals(HUB_START_TIMEOUT_MS, calls.requests[0].getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis)
         assertEquals("/mcp/json", calls.path(1))
     }
 

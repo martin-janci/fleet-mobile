@@ -288,6 +288,19 @@ class NeedsYouCheckTest {
         assertFalse(prefs.keepSeenForHub("https://b.example"))
     }
 
+    /** Review w05-6: the same hub under a new address keeps what its looks saw. */
+    @Test
+    fun a_hub_that_moved_address_keeps_its_seen_sets() {
+        val prefs = FakePrefs().apply { writeSeen(mapOf(1L to "waiting")) }
+        prefs.keepSeenForHub("https://a.example")
+        prefs.seenHubMoved("https://a.example", "https://new.example")
+        assertFalse(prefs.keepSeenForHub("https://new.example"), "not another hub: nothing is cleared")
+        assertEquals(mapOf(1L to "waiting"), prefs.readSeen())
+        // Only the address it held is re-pointed.
+        prefs.seenHubMoved("https://other.example", "https://x.example")
+        assertFalse(prefs.keepSeenForHub("https://new.example"))
+    }
+
     @Test
     fun the_notification_content_is_keyed_by_session() {
         val c = needsYouContent(NeedsYouAlert(42, "hub client", "Waiting for you · pine", "asks: deploy?"))

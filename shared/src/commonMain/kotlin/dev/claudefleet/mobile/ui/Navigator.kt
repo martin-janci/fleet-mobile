@@ -361,6 +361,18 @@ class Navigator {
         if (it.screen == Screen.Files) it.copy(history = emptyList()).going(Screen.More) else it
     }
 
+    /**
+     * What the hub's catalog says about the Work tab and Files, once it has
+     * been [catalogRead] on this connection. Before that the empty catalog
+     * says "no" to everything, and a screen restored after a process death
+     * (a task, Files) must not be thrown away for it (review w05-1).
+     */
+    fun served(catalogRead: Boolean, work: Boolean, files: Boolean) {
+        if (!catalogRead) return
+        if (!work) workUnavailable()
+        if (!files) filesUnavailable()
+    }
+
     private fun NavState.going(screen: Screen): NavState = copy(
         screen = screen,
         // A session or the form belongs to the tab it was opened from — the

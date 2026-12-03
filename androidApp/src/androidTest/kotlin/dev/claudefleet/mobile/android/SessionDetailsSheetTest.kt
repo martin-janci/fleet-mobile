@@ -37,6 +37,8 @@ class SessionDetailsSheetTest {
     private val full = SessionDetailsUiState(
         open = true,
         session = me,
+        // The view model fills it from the row or the worktree (w39-1).
+        branch = me.branch,
         historyAvailable = true,
         relatedAvailable = true,
         tasksAvailable = true,

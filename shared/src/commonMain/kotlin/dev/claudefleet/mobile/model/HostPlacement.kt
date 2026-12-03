@@ -15,8 +15,9 @@ import kotlinx.serialization.json.contentOrNull
  * defaults, for one candidate or none, and whenever the model is unsure.
  *
  * [reason] is the hub's own words when it gives them ("last 4 sessions on
- * fleet-mobile ran here"); an older answer has none and the line says only
- * who proposed it.
+ * fleet-mobile ran here"). No hub sends it today (its `SuggestedHost` has
+ * `host_alias`, `confidence_pct` and `run_id` only, review w39-2), so the
+ * line says only who proposed it.
  */
 @Serializable
 data class SuggestedHost(

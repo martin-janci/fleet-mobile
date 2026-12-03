@@ -158,6 +158,13 @@ interface FleetState {
     val timeline: Flow<TimelineFrame> get() = emptyFlow()
 
     /**
+     * The sessions whose list of conversations changed on the hub
+     * (`session:conversations`), for an open session's picker. Hot and lossy
+     * like [sessionChanges].
+     */
+    val conversationChanges: Flow<Long> get() = emptyFlow()
+
+    /**
      * A tick for every `work:*` frame — `work:changed` (a placement, rule,
      * view or org moved; ids only), `work:item`, `work:tracker…` — as they
      * arrive. The Work view re-reads its visible page on one (debounced), the

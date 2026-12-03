@@ -16,6 +16,8 @@ concurrency:
 
 permissions:
   contents: read
+  # To read CI's result for the tagged commit ("Require CI on this commit").
+  actions: read
 
 jobs:
   testflight:
@@ -74,6 +76,32 @@ jobs:
           echo "marketing=$x.$y.$z" >> "$GITHUB_OUTPUT"
           echo "build=$(( 10#$x * 10000 + 10#$y * 100 + 10#$z ))" >> "$GITHUB_OUTPUT"
           echo "upload=$upload" >> "$GITHUB_OUTPUT"
+
+      # A tag on an untested commit must not reach the iPhones: TestFlight
+      # installs an upload on its own, and release.yml gates the APK on a
+      # build this workflow does not run (review w42-2). The rule
+      # dev-release.yml and claude-fleet's release-mobile.sh use: the commit is
+      # on main, and the newest CI run for exactly that commit passed. Only
+      # for a run that uploads; a dispatch or a -suffix tag proves the signing.
+      - name: Require CI on this commit
+        if: steps.version.outputs.upload == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::checkout is at '$sha', not a commit" >&2; exit 1; }
+          where="$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status || true)"
+          if [[ "$where" != "ahead" && "$where" != "identical" ]]; then
+            echo "::error::the tagged commit ${sha:0:12} is not on main (compare says '${where:-nothing}')" >&2
+            exit 1
+          fi
+          ci="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$sha" -L 1 \
+            --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"' || true)"
+          if [[ "$ci" != "completed success" ]]; then
+            echo "::error::CI on ${sha:0:12} is '${ci:-not run}', not completed success: nothing is uploaded" >&2
+            exit 1
+          fi
 
       - name: Check the App Store Connect secrets
         env:

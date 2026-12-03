@@ -184,7 +184,7 @@ fun SessionDetailsList(
             ErrorBanner(state.error, onDismiss = handlers.onDismissError)
         }
         if (row != null) {
-            item { Facts(row, state.nowSeconds, sessions, handlers.onOpenSession, account) }
+            item { Facts(row, state.branch, state.nowSeconds, sessions, handlers.onOpenSession, account) }
         }
         if (notice != null) {
             item {
@@ -247,11 +247,11 @@ fun SessionDetailsList(
 }
 
 @Composable
-private fun Facts(row: SessionRow, now: Long, sessions: List<SessionRow>, onOpenSession: (Long) -> Unit, account: AccountMeter?) {
+private fun Facts(row: SessionRow, branch: String?, now: Long, sessions: List<SessionRow>, onOpenSession: (Long) -> Unit, account: AccountMeter?) {
     val uri = LocalUriHandler.current
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
         Fact("Host", row.hostAlias)
-        row.branch?.let { Fact("Branch", it) }
+        branch?.let { Fact("Branch", it) }
         relativeAgo(row.startedAt ?: row.createdAt, now)?.let { Fact("Started", it) }
         relativeAgo(row.lastActivityAt, now)?.let { Fact("Last activity", it) }
         val usage = listOfNotNull(row.usageModel, row.usageCostMicros?.let(::formatUsd)).joinToString(" · ")

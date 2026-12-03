@@ -7,11 +7,14 @@ import platform.UserNotifications.UNNotificationAction
 import platform.UserNotifications.UNNotificationActionOptionForeground
 import platform.UserNotifications.UNNotificationActionOptionNone
 import platform.UserNotifications.UNNotificationCategory
-import platform.UserNotifications.UNNotificationCategoryOptionNone
+import platform.UserNotifications.UNNotificationCategoryOptionHiddenPreviewsShowTitle
 import platform.UserNotifications.UNNotification
 import platform.UserNotifications.UNNotificationRequest
 import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
+
+/** What a locked phone with Show Previews off shows under the title (review w38-4). */
+internal const val HIDDEN_PREVIEW_BODY: String = "Open Orbit Fleet to see more."
 
 /** Where a mission's notification carries its mission, for the tap (`AppDelegate` reads it). */
 const val MISSION_ID_KEY: String = "missionId"
@@ -64,6 +67,11 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
      * that mission; Later only puts the notification away. None runs without
      * the app, and none answers — iOS has no Approve here. Every category at
      * once, since a registration replaces the last.
+     *
+     * With iOS's Show Previews off for the locked phone, a category with no
+     * placeholder put up a bare "Notification": not even "<session> needs
+     * you". The title (the session and why, never the question) is shown, and
+     * the hidden body says what is behind it (review w38-4).
      */
     private fun registerCategories() {
         val all = needsYouCategories() + missionCategories()
@@ -75,7 +83,13 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
                     if (a.kind == NotifyActionKind.Later) UNNotificationActionOptionNone else UNNotificationActionOptionForeground,
                 )
             }
-            UNNotificationCategory.categoryWithIdentifier(id, actions, emptyList<String>(), UNNotificationCategoryOptionNone)
+            UNNotificationCategory.categoryWithIdentifier(
+                id,
+                actions,
+                emptyList<String>(),
+                HIDDEN_PREVIEW_BODY,
+                UNNotificationCategoryOptionHiddenPreviewsShowTitle,
+            )
         }
         center.setNotificationCategories(categories.toSet())
     }
@@ -125,6 +139,10 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
             UNNotificationRequest.requestWithIdentifier("${NEEDS_YOU_ID_PREFIX}quiet-summary", content, null),
             withCompletionHandler = null,
         )
+    }
+
+    override fun withdrawQuietSummary() {
+        center.removeDeliveredNotificationsWithIdentifiers(listOf("${NEEDS_YOU_ID_PREFIX}quiet-summary"))
     }
 
     override fun withdrawMission(missionId: Long) {

@@ -52,14 +52,14 @@ data class MissionWait(
 )
 
 /**
- * The wait that counts in Needs you (review w03-7): the hub's [Mission.waitingOn],
- * except that a paused mission counts only for the brake's own card. A brake
- * pauses the mission and asks at once, so its card is no older than the pause
- * ([Mission.updatedAt]); a question already open when the person paused it
- * (or pressed Pause all) waits for Resume, quietly.
+ * The wait that counts in Needs you: the hub's [Mission.waitingOn], as it
+ * says it. The hub answers it for a paused mission only for the brake's own
+ * card, so nothing is second-guessed here: [Mission.updatedAt] moves on any
+ * edit (raising the budget the brake asked about, a member added), and a
+ * comparison with it hid a question that was still open (review w05-3).
  */
 val Mission.personWait: MissionWait?
-    get() = waitingOn?.takeIf { state != "paused" || it.since >= updatedAt }
+    get() = waitingOn
 
 /** "Waits on you · a question": a waiting mission's line, in words. */
 fun missionWaitLabel(w: MissionWait): String {
@@ -376,6 +376,7 @@ private const val BUDGET_BRAKE = "paused: the workers spent"
 
 /** A whole dollar, in micro-USD. */
 private const val DOLLAR = 1_000_000L
+private const val CENT = 10_000L
 
 /**
  * The spend ask a mission waits on, or null. All of: a paused mission, a live
@@ -398,13 +399,16 @@ fun spendAsk(detail: MissionDetail): SpendAsk? {
     val runs = plan.steps.count { it.kind == "run" || it.kind == "retry" }.coerceAtLeast(1)
     val raw = plan.runEstimate?.micros?.takeIf { it > 0 }?.let { it * runs } ?: (budget / 4)
     val more = ((raw + DOLLAR - 1) / DOLLAR).coerceAtLeast(1) * DOLLAR
+    // Up to a whole cent: the grant is signed in cents, and the limit the
+    // sheet promises is the one it signs (review w47-5).
+    val base = (maxOf(budget, spent) + CENT - 1) / CENT * CENT
     return SpendAsk(
         missionId = m.id,
         cardId = card.id,
         spentMicros = spent,
         budgetMicros = budget,
         moreMicros = more,
-        newLimitMicros = maxOf(budget, spent) + more,
+        newLimitMicros = base + more,
         why = card.payload.question()?.removePrefix("paused: ")?.replaceFirstChar { it.uppercase() } ?: "",
         askedAt = card.createdAt,
         grant = grant,

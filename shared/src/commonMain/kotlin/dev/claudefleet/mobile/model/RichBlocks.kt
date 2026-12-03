@@ -1019,6 +1019,20 @@ fun visibleFields(form: ReplyForm, values: Map<String, JsonElement>): List<Pair<
  * allows or does something hard to undo ([riskyChoice]) is not pre-picked,
  * whatever default the agent wrote. A person ticks those.
  */
+/**
+ * A form's answers as one string, for the platform's saved state: a reply's
+ * form sits in a lazy list, and what was picked must outlive the item being
+ * scrolled away, a look at another tab and a rotation (review w36-3).
+ */
+fun saveFormValues(values: Map<String, JsonElement>): String = JsonObject(values).toString()
+
+/** [saveFormValues] read back; anything unreadable is no answers. */
+fun restoreFormValues(saved: String): Map<String, JsonElement> = try {
+    (Json.parseToJsonElement(saved) as? JsonObject)?.toMap().orEmpty()
+} catch (_: Exception) {
+    emptyMap()
+}
+
 fun formDefaults(form: ReplyForm): Map<String, JsonElement> =
     form.steps.flatMap { it.fields }.filter { it.disabledReason == null }.mapNotNull { f ->
         f.value?.takeIf { it !is JsonNull }?.let { agentDefault(f, it) }?.let { f.name to it }
@@ -1189,7 +1203,10 @@ fun formatResultCell(ty: String, v: JsonElement?, now: Long): String {
             "$" + if (usd >= 100) fixed(usd, 0) else fixed(usd, 2)
         }
         ty == "tokens" && n != null -> when {
-            n >= 1_000_000 -> fixed(n / 1_000_000, 1) + "M"
+            // A unit steps up where its rounded figure would read 1000
+            // ("1000.0k"), as `compactCount` does (review w47-6).
+            n >= 999_950_000 -> fixed(n / 1_000_000_000, 1) + "B"
+            n >= 999_950 -> fixed(n / 1_000_000, 1) + "M"
             n >= 1_000 -> fixed(n / 1_000, 1) + "k"
             else -> plain(n)
         }

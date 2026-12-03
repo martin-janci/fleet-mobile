@@ -38,6 +38,8 @@ jobs:
   release:
     name: Build, sign, and publish the release APK
     runs-on: ubuntu-latest
+    # A hung build must not hold the dev-release group for the 6 h default.
+    timeout-minutes: 45
     # Only this job gets the write scope, and only to create the release —
     # nothing else in this workflow needs it.
     permissions:
@@ -46,9 +48,13 @@ jobs:
     steps:
       # A called run builds exactly the commit it was handed, not whatever
       # the caller's ref points at by now.
+      # No token left in `.git/config`: nothing below pushes with git
+      # (the publish step's `gh` reads GITHUB_TOKEN from its own env), and this
+      # job's token can publish a release (review w42-1).
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.sha || github.ref }}
+          persist-credentials: false
 
       # `github.ref_name` is the pushed tag, which is attacker-controlled input
       # (anyone who can push a tag chooses this string), and `inputs.tag` came
@@ -87,6 +93,22 @@ jobs:
           sha="$(git rev-parse HEAD)"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::checkout is at '$sha', not a commit" >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # The contract window "Tell claude-fleet" reports, read here, before
+          # anything is built or published, and with the pattern
+          # dev-release.yml's plan and claude-fleet's check-mobile-contract.sh
+          # use: a line this cannot read must stop the release, not strand a
+          # published APK without its amendment (review w42-4).
+          contract() {
+            sed -nE "s/^const val $1: Int = ([0-9]+).*/\\1/p" shared/src/commonMain/kotlin/dev/claudefleet/mobile/net/HubContract.kt
+          }
+          cmin="$(contract MIN_HUB_CONTRACT)"
+          cmax="$(contract MAX_HUB_CONTRACT)"
+          if [[ ! "$cmin" =~ ^[0-9]+$ || ! "$cmax" =~ ^[0-9]+$ ]]; then
+            echo "::error::could not read the contract window from HubContract.kt" >&2
+            exit 1
+          fi
+          echo "contract_min=$cmin" >> "$GITHUB_OUTPUT"
+          echo "contract_max=$cmax" >> "$GITHUB_OUTPUT"
 
       # The versionCode is minutes since 2026-01-01T00:00:00Z. It used to be
       # `github.run_number`, but a run started by dev-release.yml would get
@@ -132,7 +154,9 @@ jobs:
       # `packages: ''` because the action's default set is the wrong one; see
       # the same step in ci.yml.
       - name: Android SDK
-        uses: android-actions/setup-android@v3
+        # A commit, not a tag that can be moved: this job holds the signing
+        # key and `contents: write` (review w42-1).
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: ''
 
@@ -142,7 +166,7 @@ jobs:
           sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       # A tag on an untested commit must not publish. This is the same
       # `./gradlew build` ci.yml runs on every push — it receives none of the
@@ -319,20 +343,13 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
           SIZE: ${{ steps.apk.outputs.size }}
           SIGNER: ${{ steps.verify.outputs.signer }}
+          cmin: ${{ steps.version.outputs.contract_min }}
+          cmax: ${{ steps.version.outputs.contract_max }}
         run: |
           set -euo pipefail
           if [[ -z "$FLEET_DISPATCH_TOKEN" ]]; then
             echo "::notice::FLEET_DISPATCH_TOKEN is not set: run claude-fleet's android-amendment workflow by hand for $VERSION_NAME"
             exit 0
-          fi
-          contract() {
-            sed -n "s/^const val $1: Int = \([0-9]\+\)$/\1/p" shared/src/commonMain/kotlin/dev/claudefleet/mobile/net/HubContract.kt
-          }
-          cmin=$(contract MIN_HUB_CONTRACT)
-          cmax=$(contract MAX_HUB_CONTRACT)
-          if [[ -z "$cmin" || -z "$cmax" ]]; then
-            echo "::error::could not read the contract window from HubContract.kt" >&2
-            exit 1
           fi
           GH_TOKEN="$FLEET_DISPATCH_TOKEN" gh api "repos/$OWNER/claude-fleet/dispatches" \
             -f event_type=android-release \

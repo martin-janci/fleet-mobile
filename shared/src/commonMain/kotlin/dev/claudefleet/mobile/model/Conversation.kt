@@ -95,7 +95,17 @@ fun Conversation.appending(fresh: Conversation, narrowed: Boolean = false): Conv
     if (cut != null) {
         val h = turns.lastOrNull { (it.prompt != null || it.promptUuid != null) && cut.startedInside(it) }
         if (h != null) {
-            val headed = h.copy(items = if (cut.endedAt == h.endedAt) h.items else cut.items, endedAt = cut.endedAt ?: h.endedAt)
+            // The hub moves `ended_at` only on an assistant entry; a tool's
+            // result updates its item in place. So with the same stamp the
+            // held head stays, under the read's fresher tail: the held items
+            // alone left a finished tool spinning until Claude's next entry
+            // (review w05-5).
+            val items = when {
+                cut.endedAt != h.endedAt -> cut.items
+                h.items.size >= cut.items.size -> h.items.dropLast(cut.items.size) + cut.items
+                else -> cut.items
+            }
+            val headed = h.copy(items = items, endedAt = cut.endedAt ?: h.endedAt)
             return appending(fresh.copy(turns = listOf(headed) + fresh.turns.drop(1)), narrowed)
         }
     }

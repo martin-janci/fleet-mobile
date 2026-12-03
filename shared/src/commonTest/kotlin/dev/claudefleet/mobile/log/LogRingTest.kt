@@ -73,6 +73,10 @@ class LogRingTest {
             "GET /x?token=$LOG_REDACTED&page=2 password=$LOG_REDACTED",
             redactLog("GET /x?token=abc123&page=2 password=hunter2"),
         )
+        // A quoted value, as a shell trace or `shell::quote` writes it (review w45-3).
+        assertEquals("export DB_PASSWORD=$LOG_REDACTED", redactLog("export DB_PASSWORD='hunter2-prod-9'"))
+        assertEquals("API_TOKEN=$LOG_REDACTED next", redactLog("API_TOKEN=\"abc 12345\" next"))
+        assertEquals("secret=$LOG_REDACTED", redactLog("secret='unterminated"))
         assertEquals("""{"access_token":"$LOG_REDACTED","n":1}""", redactLog("""{"access_token":"s3cr3t","n":1}"""))
         assertEquals("key $LOG_REDACTED end", redactLog("key ghp_${"A1b2C3d4".repeat(5)} end"))
         // Ordinary text stays: long words without digits, short ids, a UUID.

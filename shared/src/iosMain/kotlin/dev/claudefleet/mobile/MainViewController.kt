@@ -7,6 +7,7 @@ import dev.claudefleet.mobile.notify.IosBackgroundNotifier
 import dev.claudefleet.mobile.notify.NeedsYouCheck
 import dev.claudefleet.mobile.notify.submitNeedsYouRefresh
 import dev.claudefleet.mobile.net.ClientPlatform
+import dev.claudefleet.mobile.store.FirstInstallSecrets
 import dev.claudefleet.mobile.store.IosPrefs
 import dev.claudefleet.mobile.store.KeychainSecrets
 import dev.claudefleet.mobile.ui.iosSystemBars
@@ -20,6 +21,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.native.Platform
 import platform.Foundation.NSBundle
+import platform.Foundation.NSThread
+import platform.UIKit.UIApplication
 import platform.UIKit.UIViewController
 
 /**
@@ -102,7 +105,12 @@ fun onSystemBarsHidden(listener: (Boolean) -> Unit) {
 @OptIn(kotlin.experimental.ExperimentalNativeApi::class)
 private val iosContainer: AppContainer by lazy {
     AppContainer(
-        secrets = KeychainSecrets(),
+        // The Keychain item outlives a deleted app; a new install starts
+        // unpaired (review w38-2). Decided on the main thread, once the
+        // phone's protected data (the preferences' marker) can be read.
+        secrets = FirstInstallSecrets(KeychainSecrets(), IosPrefs()) {
+            NSThread.isMainThread && UIApplication.sharedApplication.protectedDataAvailable
+        },
         prefs = IosPrefs(),
         http = HttpClient(Darwin),
         appVersion = iosAppVersion(),

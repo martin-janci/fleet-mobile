@@ -84,6 +84,33 @@ class ForbiddenAccountsTest {
         assertNull(dir(OrgRule(id = 5, orgId = 1, owner = "local")).orgOfProject(ProjectRow(4, owner = "local", repo = "x")), "a local project has no owner")
     }
 
+    /**
+     * Review w43-4: the org a start on a host is filed under is the hub's
+     * `org_for_new_session`, in both directions the old "always the host's
+     * org, never a host-bound rule" got wrong.
+     */
+    @Test
+    fun a_new_sessions_org_is_the_best_rule_and_the_hosts_only_without_one() {
+        val p = ProjectRow(3, owner = "acme", repo = "api")
+        val acme = OrgRule(id = 5, orgId = 1, owner = "acme")
+        // (a) Acme's project on a host filed under Client: the rule wins, Client forbids nothing here.
+        val a = OrgDirectory(rules = listOf(acme), hostOrg = mapOf("client-vm" to 2L))
+        assertEquals(1, a.orgForNewSession(p, "client-vm"))
+        // (b) A host-bound rule files it under Client on that host only, with no host org.
+        val b = dir(acme, OrgRule(id = 6, orgId = 2, owner = "acme", hostAlias = "vm1"))
+        assertEquals(2, b.orgForNewSession(p, "vm1"), "the host qualifier breaks the tie")
+        assertEquals(1, b.orgForNewSession(p, "vm2"))
+        assertEquals(1, b.orgOfProject(p), "the project's own org is still Acme: both are forbidden on vm1")
+        // No rule: the host's org, or none.
+        val none = OrgDirectory(hostOrg = mapOf("pine" to 9L))
+        assertEquals(9, none.orgForNewSession(p, "pine"))
+        assertNull(none.orgForNewSession(p, "elm"))
+        // A host-only rule ranks under any owner rule.
+        assertEquals(1, dir(acme, OrgRule(id = 2, orgId = 7, hostAlias = "vm1")).orgForNewSession(p, "vm1"))
+        // A path rule that could apply: unknown here, the hub decides.
+        assertNull(OrgDirectory(rules = listOf(acme, OrgRule(id = 8, orgId = 3, pathPrefix = "/srv")), hostOrg = mapOf("vm1" to 2L)).orgForNewSession(p, "vm1"))
+    }
+
     /** The phone has no base path: a path rule that could match makes the org unknown rather than guessed. */
     @Test
     fun a_path_rule_that_could_apply_makes_the_org_unknown() {
@@ -94,6 +121,20 @@ class ForbiddenAccountsTest {
             dir(OrgRule(id = 5, orgId = 1, owner = "acme"), OrgRule(id = 6, orgId = 2, owner = "other", pathPrefix = "/srv")).orgOfProject(p),
             "a path rule for another owner cannot apply",
         )
+    }
+
+    /** Review w43-4: the org a new session would have, as `org_for_new_session` decides it. */
+    @Test
+    fun a_new_session_s_org_is_the_best_rule_on_that_host_else_the_host_s_org() {
+        val p = ProjectRow(3, owner = "acme", repo = "api")
+        val clientVm = OrgDirectory(rules = listOf(OrgRule(id = 5, orgId = 1, owner = "acme")), hostOrg = mapOf("client-vm" to 2))
+        assertEquals(1, clientVm.orgForNewSession(p, "client-vm"), "a rule matches: the host's org does not count")
+        val bound = OrgDirectory(rules = listOf(OrgRule(id = 5, orgId = 2, owner = "acme", hostAlias = "vm1")))
+        assertEquals(2, bound.orgForNewSession(p, "vm1"), "a host-bound rule counts on its host")
+        assertNull(bound.orgForNewSession(p, "vm2"), "and only there")
+        val both = OrgDirectory(rules = listOf(OrgRule(id = 5, orgId = 1, owner = "acme"), OrgRule(id = 6, orgId = 2, owner = "acme", hostAlias = "vm1")))
+        assertEquals(2, both.orgForNewSession(p, "vm1"), "host-bound outranks the same rule without a host")
+        assertEquals(7, OrgDirectory(hostOrg = mapOf("vm1" to 7)).orgForNewSession(p, "vm1"), "no rule: the host's org")
     }
 
     /** Review w09-9: a login a conflict names is picked after every other, and still when it is all there is. */

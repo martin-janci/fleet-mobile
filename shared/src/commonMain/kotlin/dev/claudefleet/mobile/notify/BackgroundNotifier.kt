@@ -54,7 +54,9 @@ private val NO_NOTE: StateFlow<String?> = MutableStateFlow<String?>(null).asStat
 fun backgroundNote(notificationsAllowed: Boolean?, refreshAvailable: Boolean): String = when {
     notificationsAllowed == false -> "Notifications are off for Fleet in iOS Settings."
     !refreshAvailable -> "Background App Refresh is off, so iOS will not check while the app is closed."
-    else -> "iOS decides when to check — often within the hour, sometimes not at all. Keep the app open for prompt alerts."
+    // Swiping the app away is a force quit to iOS: no background check runs
+    // until it is opened again, and nothing else on the phone says so (review w38-7).
+    else -> "iOS decides when to check — often within the hour, sometimes not at all. Keep the app open for prompt alerts. iOS stops checking if you swipe the app away."
 }
 
 /**

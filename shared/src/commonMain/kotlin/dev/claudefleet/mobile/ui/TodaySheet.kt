@@ -60,6 +60,9 @@ import dev.claudefleet.mobile.model.SessionRow
 import dev.claudefleet.mobile.model.StatusCategory
 import dev.claudefleet.mobile.model.askedAt
 import dev.claudefleet.mobile.model.TodayGroup
+import dev.claudefleet.mobile.model.besideLiveWaiting
+import dev.claudefleet.mobile.model.count
+import dev.claudefleet.mobile.model.filterToday
 import dev.claudefleet.mobile.model.TodayMission
 import dev.claudefleet.mobile.model.missionWaitLabel
 import dev.claudefleet.mobile.model.standupText
@@ -141,16 +144,31 @@ fun TodaySheet(
     val clipboard = LocalClipboardManager.current
     val share = rememberShareText()
     val f = state.filters
-    val waitingLive = waitingNow
+    // The live rows through every filter but the section chips: what the
+    // Waiting chip counts, like every other chip (review w40-3).
+    val waitingUnsectioned = waitingNow
         ?.filter { f.host == null || it.hostAlias == f.host }
         ?.filter { !f.ticketsOnly || it.work != null }
+    val waitingLive = waitingUnsectioned
         ?.takeIf { f.sections.isEmpty() || TodaySection.Waiting in f.sections }
+    // The digest beside the live list: what its Waiting groups hold besides
+    // the live rows is filed under In progress or Stale, not dropped (review w40-2).
+    val beside = remember(state.view, waitingNow) { waitingNow?.let { rows -> state.view.besideLiveWaiting(rows.mapTo(HashSet()) { it.id }) } }
+    val shown = remember(beside, state.shown, f) { beside?.let { filterToday(it, f) } ?: state.shown }
+    val counts = remember(beside, f, waitingUnsectioned) {
+        beside?.let { b ->
+            val unsectioned = filterToday(b, f.copy(sections = emptySet()))
+            TodaySection.entries.associateWith { s ->
+                if (s == TodaySection.Waiting) waitingUnsectioned.orEmpty().size + unsectioned.missions.size else unsectioned.count(s)
+            }
+        }
+    }
     // What Copy standup hands on is what the sheet draws: the live rows
     // under Waiting on me, not the digest's (review w09-6).
     val standup = if (waitingNow == null) {
         state.standup
     } else {
-        standupText(state.shown, waitingLive.orEmpty().map { waitingLine(it.displayName, it.attention?.reason) })
+        standupText(shown, waitingLive.orEmpty().map { waitingLine(it.displayName, it.attention?.reason) })
     }
     // Keyed on the text: "Copied" is about this standup, and a re-read that
     // changes it puts the button back.
@@ -166,17 +184,19 @@ fun TodaySheet(
             // Reserved whether or not it is loading, so a re-read does not
             // shift the list under a thumb about to tap it.
             InlineLoading(waiting = state.loading)
-            if (state.loaded && !state.view.isEmpty) TodayFilterRow(state, handlers, waitingCount = waitingNow?.let { it.size + state.view.missions.size })
+            val nothingToday = state.view.isEmpty && waitingNow.isNullOrEmpty()
+            if (state.loaded && !nothingToday) TodayFilterRow(state, handlers, counts = counts)
             ErrorBanner(state.error, onDismiss = handlers.onDismissError)
-            val v = state.shown
+            val v = shown
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when {
-                    state.loaded && state.view.isEmpty -> item(key = "empty") { EmptyNote("Nothing yet today.") }
-                    state.loaded && v.isEmpty -> item(key = "filtered-empty") {
+                    state.loaded && nothingToday -> item(key = "empty") { EmptyNote("Nothing yet today.") }
+                    // The live Waiting rows count: no "nothing matches" above a card that has some.
+                    state.loaded && v.isEmpty && waitingLive.isNullOrEmpty() -> item(key = "filtered-empty") {
                         EmptyNote("Nothing today matches these filters.", action = "Clear filters", onAction = handlers.onClearFilters)
                     }
                 }
@@ -303,7 +323,7 @@ internal fun todaySummary(v: TodayView, liveNeedYou: Int? = null): String {
  * is on. One line that scrolls sideways, like the Sessions filter strip.
  */
 @Composable
-private fun TodayFilterRow(state: TodayUiState, handlers: TodayHandlers, waitingCount: Int? = null) {
+private fun TodayFilterRow(state: TodayUiState, handlers: TodayHandlers, counts: Map<TodaySection, Int>? = null) {
     val f = state.filters
     Row(verticalAlignment = Alignment.CenterVertically) {
         LazyRow(
@@ -312,7 +332,7 @@ private fun TodayFilterRow(state: TodayUiState, handlers: TodayHandlers, waiting
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (s in TodaySection.entries) {
-                val n = (if (s == TodaySection.Waiting) waitingCount else null) ?: state.sectionCounts[s] ?: 0
+                val n = counts?.get(s) ?: state.sectionCounts[s] ?: 0
                 val on = s in f.sections
                 if (n == 0 && !on) continue
                 item(key = "section-${s.name}") {

@@ -263,9 +263,14 @@ class HostsInstallWizardsTest {
         assertFalse("ping" in hostRowLine(lines.getValue("elm"), 100), "a lost host's old ping is not today's")
         assertNull(pingWords(null))
 
-        assertEquals("227 GB free · 16 CPUs · 66 GB memory", hostFacts(rows[0]))
+        assertEquals("212 GB free · 16 CPUs · 62 GB memory", hostFacts(rows[0]))
         assertNull(hostFacts(rows[1]))
-        assertEquals("3.4 GB free", hostFacts(HostRow(alias = "x", diskHomeFreeKb = 3_330_000)))
+        // The desktop's two test values (`hosts_view.test.ts`, `hosts_table.test.ts`):
+        // the same host reads the same on both (review w47-2).
+        assertEquals("3.4 GB free", hostFacts(HostRow(alias = "x", diskHomeFreeKb = 3_600_000)))
+        assertEquals("63 GB", gigabytes(65_800_000), "a 64 GiB host, rounded and not cut")
+        assertEquals("10.0 GB", gigabytes(10_480_000), "toFixed(1) under ten, as the desktop")
+        assertEquals("0.2 GB", gigabytes(200_000))
     }
 
     /** Review w23-2: the host sheet lists each signed-out login with its sign-in command. */
@@ -273,7 +278,7 @@ class HostsInstallWizardsTest {
     fun the_host_sheet_lists_signed_out_logins_with_their_sign_in_command() {
         val h = HostRow(
             alias = "htz",
-            diskHomeFreeKb = 3_330_000,
+            diskHomeFreeKb = 3_600_000,
             signedOutLogins = listOf(SignedOutLogin(profile = "work", since = 1_762_100_000), SignedOutLogin(profile = null)),
         )
         assertEquals(

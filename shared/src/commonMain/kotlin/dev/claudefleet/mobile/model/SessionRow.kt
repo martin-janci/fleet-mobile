@@ -83,6 +83,12 @@ data class SessionRow(
      */
     @SerialName("launch_model") val launchModel: String? = null,
     @SerialName("parent_session_id") val parentSessionId: Long? = null,
+    /**
+     * No hub sends this today: the hub's session row has no `branch` key
+     * (review w39-1). Details reads the branch from the session's worktree
+     * instead ([dev.claudefleet.mobile.ui.SessionDetailsUiState.branch]); kept
+     * for search and for a hub that adds it.
+     */
     val branch: String? = null,
     /** The hub's own progress through a `safe_kill_session` retirement, or null when none is armed. */
     @SerialName("safe_kill_state") val safeKillState: String? = null,

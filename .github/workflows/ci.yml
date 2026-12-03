@@ -57,6 +57,7 @@ jobs:
     needs: placement
     if: ${{ !cancelled() }}
     runs-on: ${{ fromJSON(needs.placement.outputs.linux || '"ubuntu-latest"') }}
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -146,6 +147,9 @@ jobs:
   instrumentation:
     name: AndroidSecrets on an emulator
     runs-on: ubuntu-latest
+    # The emulator "times out rather than failing" without KVM (below); the
+    # 6 h default would hold dev-release and release-mobile.sh on it.
+    timeout-minutes: 45
 
     # `AndroidSecrets` — the only thing the app persists,
     # `EncryptedSharedPreferences` over a Keystore master key — first executed
@@ -230,6 +234,7 @@ jobs:
   macos:
     name: iOS simulator build and test
     runs-on: macos-15
+    timeout-minutes: 60
 
     # Two things, and it is worth being precise about which is which.
     #
@@ -398,6 +403,15 @@ jobs:
           set -euo pipefail
           xcrun simctl list runtimes
           ./gradlew :shared:iosSimulatorArm64Test --stacktrace
+
+      # The binary that ships is iosArm64, Release, and until this step it was
+      # linked for the first time by testflight.yml on the stable tag, minutes
+      # after release.yml had published the APK for it (reviews w42-6, w38-9). The
+      # Kotlin/Native link only: no Xcode, no signing, no team, no device SDK.
+      - name: Link the release framework for a device
+        run: |
+          set -euo pipefail
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 --stacktrace
 
       - name: Kotlin/Native test reports
         if: always()

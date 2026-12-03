@@ -5,6 +5,7 @@ import dev.claudefleet.mobile.net.HubError
 import dev.claudefleet.mobile.net.HubEvent
 import dev.claudefleet.mobile.net.HubEventStream
 import dev.claudefleet.mobile.store.Prefs
+import dev.claudefleet.mobile.notify.seenHubMoved
 import dev.claudefleet.mobile.store.Credentials
 import dev.claudefleet.mobile.store.Secrets
 import dev.claudefleet.mobile.store.SecretsUnavailable
@@ -126,6 +127,21 @@ class AppSession(
     val unreachedEcho: String? get() = _unreachedEcho
     private var _unreachedEcho: String? = null
 
+    /**
+     * What the pair that just happened bought, until the Paired screen's
+     * Continue ([pairedSeen]), a forget or a revoke. Set before [state] turns
+     * Paired, so whoever sees Paired finds it here: the screen that asked for
+     * the pair has left the composition by then and cannot report it (review
+     * w41-1). Null on a cold start with a stored credential.
+     */
+    val justPaired: StateFlow<Credentials?> get() = _justPaired
+    private val _justPaired = MutableStateFlow<Credentials?>(null)
+
+    /** The Paired screen was read: on to the fleet. */
+    fun pairedSeen() {
+        _justPaired.value = null
+    }
+
     private var _lastHub: String? = null
     override val lastHub: String? get() = _lastHub
 
@@ -146,9 +162,19 @@ class AppSession(
         return c.token.takeIf { url.startsWith(c.hub.trimEnd('/') + "/") }
     }
 
-    /** Read the store once at start-up and publish what it held. */
+    /**
+     * Read the store at start-up and publish what it held. A store that
+     * refused to answer (the iOS Keychain before the first unlock) publishes
+     * nothing: the state stays [AuthState.Unknown] (the splash) and the app
+     * reads again when it comes to the front, instead of showing Pair over an
+     * intact credential (review w38-3).
+     */
     suspend fun restore(): AuthState {
-        val stored = secrets.read()
+        val stored = try {
+            secrets.read()
+        } catch (_: SecretsUnavailable) {
+            return _state.value
+        }
         val next = if (stored == null) AuthState.Unpaired else AuthState.Paired(stored)
         _state.value = next
         return next
@@ -170,7 +196,7 @@ class AppSession(
         // the easier of the two to get something wrong into, not the harder.
         val reached = target.base
             ?: base?.let { hubBase(it) }
-            ?: throw NotAPairingCode(NotAPairingCode.NO_HUB)
+            ?: throw NotAPairingCode(if (base != null && refusesCleartext(base)) CLEARTEXT_REFUSED else NotAPairingCode.NO_HUB)
 
         val result = HubClient(http, reached).pair(target.code)
         // The hub's echo is its configured public address, which this phone
@@ -212,6 +238,7 @@ class AppSession(
         } catch (e: SecretsUnavailable) {
             throw CredentialNotKept(e.message)
         }
+        _justPaired.value = credentials
         _state.value = AuthState.Paired(credentials)
         return credentials
     }
@@ -256,7 +283,8 @@ class AppSession(
      */
     override suspend fun moveHub(address: String): Credentials {
         val now = credentials() ?: throw HubMoveRefused(HubMoveRefused.NOT_PAIRED)
-        val base = hubBase(address) ?: throw HubMoveRefused(HubMoveRefused.NOT_AN_ADDRESS)
+        val base = hubBase(address)
+            ?: throw HubMoveRefused(if (refusesCleartext(address)) "$CLEARTEXT_REFUSED Nothing was changed." else HubMoveRefused.NOT_AN_ADDRESS)
         if (base == now.hub) return now
         try {
             HubClient(http, base, now.token).toolCatalog()
@@ -276,6 +304,9 @@ class AppSession(
         if (known != null && there != null && known != there) throw HubMoveRefused(HubMoveRefused.ANOTHER_FLEET)
         val next = Credentials(hub = base, token = now.token, name = now.name, mode = now.mode)
         secrets.write(next)
+        // Before the new address is published: a look that follows it must
+        // find the seen sets already its own (review w05-6).
+        prefs?.seenHubMoved(now.hub, base)
         _state.value = AuthState.Paired(next)
         (there ?: known)?.let { fleetSeen(base, it) }
         return next
@@ -295,6 +326,7 @@ class AppSession(
     override suspend fun forget() {
         val hub = (_state.value as? AuthState.Paired)?.credentials?.hub
         secrets.clear()
+        _justPaired.value = null
         _lastHub = hub
         _unpairReason.value = FORGOTTEN_CREDENTIAL_REASON
         _state.value = AuthState.Unpaired
@@ -315,9 +347,12 @@ class AppSession(
      * clear, and clearing would delete the new pairing from the store.
      */
     suspend fun revoke(refused: Credentials? = null) {
-        if (refused != null && credentials()?.token != refused.token) return
+        // The address too: after a Hub address move the token is the same,
+        // and a late 401 from the old address is not this pairing's (w41).
+        if (refused != null && credentials()?.let { it.token != refused.token || it.hub != refused.hub } != false) return
         val hub = (_state.value as? AuthState.Paired)?.credentials?.hub
         secrets.clear()
+        _justPaired.value = null
         _lastHub = hub
         _unpairReason.value = REVOKED_CREDENTIAL_REASON
         _state.value = AuthState.Unpaired

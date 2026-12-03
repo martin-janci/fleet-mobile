@@ -232,6 +232,10 @@ class FleetRepository(
     private val _timeline = MutableSharedFlow<TimelineFrame>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val timeline: Flow<TimelineFrame> = _timeline.asSharedFlow()
 
+    // Lossy and buffered like `_sessionChanges`: a hint to re-read the picker's list.
+    private val _conversationChanges = MutableSharedFlow<Long>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val conversationChanges: Flow<Long> = _conversationChanges.asSharedFlow()
+
     // Lossy and buffered like `_sessionChanges`: a hint to re-read, never the fact.
     private val _workChanges = MutableSharedFlow<Long>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val workChanges: Flow<Long> = _workChanges.asSharedFlow()
@@ -609,6 +613,7 @@ class FleetRepository(
                                 event.id?.let { lastEventId = it }
                             }
                             event.sessionId()?.let { _sessionChanges.tryEmit(it) }
+                            event.conversationsSessionId()?.let { _conversationChanges.tryEmit(it) }
                             event.timelineFrame()?.let { _timeline.tryEmit(it) }
                             // Any `work:*` frame — `work:changed` above all,
                             // which changes nothing in the snapshot and
@@ -715,7 +720,15 @@ class FleetRepository(
                     }
                 }
             }
-            if (HubCapabilities.GET_SETTINGS in caps.tools) readFleetSettingsSoon()
+            if (HubCapabilities.GET_SETTINGS in caps.tools) {
+                readFleetSettingsSoon()
+            } else if (catalogAnswered) {
+                // The hub answered and this token has no `get_settings` (an
+                // org-bound device, an older hub): no matrix is this hub's,
+                // so one read under another pairing is dropped (review w41-3).
+                settingsRead?.cancel()
+                onFleetSettings(emptyMap())
+            }
             myWorkRead?.cancel()
             // Three independent reads, side by side rather than one after
             // another: on a resume they are round trips before the account

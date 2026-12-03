@@ -242,6 +242,26 @@ class TodayTest {
         assertTrue(!t.hasUnlinked)
     }
 
+    /** Review w40-2: beside the live Waiting list, a waiting group's other sessions are not dropped with it. */
+    @Test
+    fun a_waiting_groups_other_sessions_are_filed_beside_the_live_list() {
+        val pay = TodayGroup(key = "PAY-9", sessions = listOf(hs(1, "pay", "pine", attention = "waiting"), hs(2, "pay-tests", "pine")))
+        val old = TodayGroup(key = "OLD-1", sessions = listOf(hs(3, "old", "pine", attention = "waiting"), hs(4, "old-2", "pine", stale = "idle")))
+        val lone = TodayGroup(key = "ONE-1", sessions = listOf(hs(5, "one", "pine", attention = "waiting")))
+        // Not this person's to answer: the live list leaves it out, Today still lists it.
+        val theirs = TodayGroup(key = "THEIRS-1", sessions = listOf(hs(6, "theirs", "pine", attention = "stuck")))
+        val view = TodayView(waiting = listOf(pay, old, lone, theirs))
+
+        val beside = view.besideLiveWaiting(setOf(1L, 3L, 5L))
+
+        assertEquals(emptyList(), beside.waiting)
+        assertEquals(listOf("PAY-9" to listOf(2L), "THEIRS-1" to listOf(6L)), beside.inProgress.map { it.key to it.sessions.map { s -> s.id } })
+        assertEquals(listOf("OLD-1" to listOf(4L)), beside.stale.map { it.key to it.sessions.map { s -> s.id } })
+        // The filters file them where they were put, not back under Waiting.
+        assertEquals(beside.inProgress, filterToday(beside, TodayFilters()).inProgress)
+        assertTrue("pay-tests" in standupText(beside, listOf(waitingLine("pay", "waiting"))))
+    }
+
     @Test
     fun counts_hosts_and_sessions_of_a_view() {
         assertEquals(listOf(1, 2, 1, 1), TodaySection.entries.map { hosted.count(it) })

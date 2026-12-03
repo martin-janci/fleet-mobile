@@ -104,6 +104,18 @@ class NewSessionViewModelTest {
         assertEquals("fix the login", vm.state.value.firstMessage)
         assertEquals("fix/login", vm.state.value.branch)
         assertEquals("mine", vm.state.value.friendlyName)
+        assertFalse(vm.state.value.newWorktree)
+    }
+
+    /** Review w05-7: the branch comes back with the switch that shows and sends it. */
+    @Test
+    fun a_restored_branch_brings_its_switches_back() = runTest {
+        val vm = vm(FakeFleetForNew(listOf(PINE)), scope = backgroundScope)
+        vm.restoreTyped(firstMessage = "", branch = "fix/login", friendlyName = "", newWorktree = true, startFrom = StartFrom.Branch)
+        runCurrent()
+        assertEquals("fix/login", vm.state.value.branch)
+        assertTrue(vm.state.value.newWorktree)
+        assertEquals(StartFrom.Branch, vm.state.value.startFrom)
     }
 
     @Test

@@ -5,9 +5,11 @@ import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.data.SessionDetailsActions
 import dev.claudefleet.mobile.model.FleetTask
 import dev.claudefleet.mobile.model.HostRow
+import dev.claudefleet.mobile.model.HostWorktrees
 import dev.claudefleet.mobile.model.ProjectRow
 import dev.claudefleet.mobile.model.SessionEvent
 import dev.claudefleet.mobile.model.SessionRow
+import dev.claudefleet.mobile.model.WorktreeRow
 import dev.claudefleet.mobile.net.HubCapabilities
 import dev.claudefleet.mobile.net.HubError
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,6 +48,8 @@ private class Details : SessionDetailsActions {
         FleetTask(id = 3, requesterSessionId = 5, workerSessionId = ME, state = "done"),
     )
     var historyFails: Throwable? = null
+    val worktreeReads = mutableListOf<Pair<String, Long>>()
+    var worktreesFail: Throwable? = null
     val cancelled = mutableListOf<Long>()
 
     override suspend fun history(sessionId: Long): List<SessionEvent> {
@@ -58,6 +62,19 @@ private class Details : SessionDetailsActions {
     override suspend fun cancelTask(taskId: Long) {
         cancelled += taskId
         tasks = tasks.map { if (it.id == taskId) it.copy(state = "cancelled") else it }
+    }
+    override suspend fun worktrees(hostAlias: String, projectId: Long): HostWorktrees {
+        worktreeReads += hostAlias to projectId
+        worktreesFail?.let { throw it }
+        return HostWorktrees(
+            hostAlias = hostAlias,
+            projectId = projectId,
+            cloned = true,
+            worktrees = listOf(
+                WorktreeRow(id = 4, projectId = projectId, hostAlias = hostAlias, branch = "main"),
+                WorktreeRow(id = 5, projectId = projectId, hostAlias = hostAlias, branch = "feat/branch-fact"),
+            ),
+        )
     }
 }
 
@@ -85,6 +102,51 @@ class SessionDetailsViewModelTest {
         assertEquals(listOf(8L), s.related.map { it.id })
         assertEquals(listOf(1L, 3L), s.tasks.map { it.id })
         assertFalse(s.loading)
+    }
+
+    // Review w39-1: the hub's session row carries no branch, so Details reads
+    // the session's worktree's; a failed read leaves the fact out quietly.
+    @Test
+    fun the_branch_fact_comes_from_the_sessions_worktree() = runTest {
+        val actions = Details()
+        val fleet = Fleet(ALL + HubCapabilities.LIST_HOST_WORKTREES)
+        fleet.sessions.value = listOf(SessionRow(id = ME, tmuxName = "me", hostAlias = "pine", projectId = 3, worktreeId = 5))
+        val vm = SessionDetailsViewModel(ME, fleet, actions, backgroundScope, canWrite = true) { 0 }
+
+        vm.open().join()
+        runCurrent()
+
+        assertEquals(listOf("pine" to 3L), actions.worktreeReads)
+        assertEquals("feat/branch-fact", vm.state.value.branch)
+    }
+
+    @Test
+    fun a_failed_worktree_read_leaves_the_branch_out_without_a_banner() = runTest {
+        val actions = Details()
+        actions.worktreesFail = HubError.Tool("E_INTERNAL", "boom")
+        val fleet = Fleet(ALL + HubCapabilities.LIST_HOST_WORKTREES)
+        fleet.sessions.value = listOf(SessionRow(id = ME, tmuxName = "me", hostAlias = "pine", projectId = 3, worktreeId = 5))
+        val vm = SessionDetailsViewModel(ME, fleet, actions, backgroundScope, canWrite = true) { 0 }
+
+        vm.open().join()
+        runCurrent()
+
+        assertNull(vm.state.value.branch)
+        assertNull(vm.state.value.error)
+    }
+
+    @Test
+    fun a_session_without_a_worktree_or_the_tool_reads_no_worktrees() = runTest {
+        val actions = Details()
+        val vm = SessionDetailsViewModel(ME, Fleet(ALL + HubCapabilities.LIST_HOST_WORKTREES), actions, backgroundScope, canWrite = true) { 0 }
+        vm.open().join()
+        runCurrent()
+        val fleet = Fleet(ALL)
+        fleet.sessions.value = listOf(SessionRow(id = ME, tmuxName = "me", hostAlias = "pine", projectId = 3, worktreeId = 5))
+        SessionDetailsViewModel(ME, fleet, actions, backgroundScope, canWrite = true) { 0 }.open().join()
+        runCurrent()
+
+        assertTrue(actions.worktreeReads.isEmpty())
     }
 
     @Test

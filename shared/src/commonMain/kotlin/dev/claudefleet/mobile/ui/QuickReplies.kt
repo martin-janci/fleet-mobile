@@ -1,6 +1,7 @@
 package dev.claudefleet.mobile.ui
 
 import dev.claudefleet.mobile.data.QuickReplyActions
+import dev.claudefleet.mobile.net.HubError
 import dev.claudefleet.mobile.model.QuickReply
 import dev.claudefleet.mobile.store.Prefs
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,10 @@ import kotlinx.serialization.json.Json
  * here — this is a history of what this phone *composed*, not of everything
  * this screen ever sent, and it is nobody else's business.
  */
+/** Whether the chip row offers "+" and Edit chips: a device that may write, on a hub that lets it replace the list. */
+fun quickRepliesEditable(caps: dev.claudefleet.mobile.net.HubCapabilities, canWrite: Boolean): Boolean =
+    canWrite && caps.quickRepliesWrite
+
 class QuickReplies(
     private val prefs: Prefs,
     private val actions: QuickReplyActions,
@@ -71,15 +76,12 @@ class QuickReplies(
     /** Add a chip, ignoring a blank one or a prompt already on the list. */
     suspend fun add(chip: QuickReply) {
         val trimmed = chip.copy(label = chip.label.trim(), text = chip.text.trim())
-        if (trimmed.text.isEmpty() || _chips.value.any { it.text == trimmed.text }) return
-        push(_chips.value + trimmed)
+        push { list -> if (trimmed.text.isEmpty() || list.any { it.text == trimmed.text }) null else list + trimmed }
     }
 
     /** Remove a chip. A no-op if it is not there. */
     suspend fun remove(chip: QuickReply) {
-        val updated = _chips.value.filterNot { it.text == chip.text }
-        if (updated.size == _chips.value.size) return
-        push(updated)
+        push { list -> list.filterNot { it.text == chip.text }.takeIf { it.size != list.size } }
     }
 
     /**
@@ -90,9 +92,10 @@ class QuickReplies(
     suspend fun replace(original: QuickReply, edited: QuickReply) {
         val chip = edited.copy(label = edited.label.trim(), text = edited.text.trim())
         if (chip.text.isEmpty() || chip == original) return
-        val at = _chips.value.indexOfFirst { it.text == original.text }
-        if (at < 0) return
-        push(_chips.value.toMutableList().also { it[at] = chip })
+        push { list ->
+            val at = list.indexOfFirst { it.text == original.text }
+            if (at < 0) null else list.toMutableList().also { it[at] = chip }
+        }
     }
 
     /**
@@ -102,31 +105,49 @@ class QuickReplies(
      * either end, or for a chip that is not there.
      */
     suspend fun move(chip: QuickReply, by: Int) {
-        val at = _chips.value.indexOfFirst { it.text == chip.text }
-        val to = at + by
-        if (at < 0 || to !in _chips.value.indices || to == at) return
-        val list = _chips.value.toMutableList()
-        list.add(to, list.removeAt(at))
-        push(list)
+        push { list ->
+            val at = list.indexOfFirst { it.text == chip.text }
+            val to = at + by
+            if (at < 0 || to !in list.indices || to == at) null
+            else list.toMutableList().also { it.add(to, it.removeAt(at)) }
+        }
     }
 
     /**
-     * Send a list and adopt the hub's answer, showing it immediately and
-     * putting it back on failure.
+     * Apply one [edit] to the list and send it, showing it immediately and
+     * putting it back on failure. [edit] answers null when there is nothing
+     * to change.
      *
      * Optimistic, because a chip tap-to-edit that waited on a round trip
      * before redrawing would feel broken on a phone; reverted on failure,
      * because the alternative is a row showing a chip the fleet does not have
      * — which the next [refresh] would silently take away again.
+     *
+     * The list is the fleet's, and this phone's copy is only the last read:
+     * the write names that copy (`expected`), and when another device saved
+     * in between (`E_CONFLICT`) the list is read again and the one edit is
+     * applied to it, once — never the stale list over the other device's
+     * chips (review w14-9).
      */
-    private suspend fun push(list: List<QuickReply>) {
+    private suspend fun push(edit: (List<QuickReply>) -> List<QuickReply>?) {
         val before = _chips.value
+        val list = edit(before) ?: return
         _chips.value = list
         try {
-            adopt(actions.quickReplies(list))
+            adopt(actions.replaceQuickReplies(list.map { it.fitted() }, expected = before))
         } catch (t: Throwable) {
             _chips.value = before
-            throw t
+            if ((t as? HubError.Tool)?.code != "E_CONFLICT") throw t
+            val fresh = actions.quickReplies()
+            adopt(fresh)
+            val again = edit(fresh) ?: return
+            _chips.value = again
+            try {
+                adopt(actions.replaceQuickReplies(again.map { it.fitted() }, expected = fresh))
+            } catch (t2: Throwable) {
+                _chips.value = fresh
+                throw t2
+            }
         }
     }
 
@@ -173,6 +194,24 @@ class QuickReplies(
         prefs.putStringList(HISTORY_KEY, updated)
     }
 
+    /**
+     * The chip cache and the history belong to the hub at [hubUrl]; another
+     * hub drops the last one's (review w41-4). The cached row is what an edit
+     * is made on, so hub A's chips shown under hub B could be saved over hub
+     * B's list, and what was typed to one fleet's sessions is not offered in
+     * another's composer. What was kept before a hub was recorded is taken to
+     * be the current hub's, as `DraftMemory.forHub` takes its drafts.
+     */
+    fun forHub(hubUrl: String) {
+        val was = prefs.getStringList(HUB_KEY).firstOrNull()
+        if (was == hubUrl) return
+        prefs.putStringList(HUB_KEY, listOf(hubUrl))
+        if (was == null) return
+        _chips.value = emptyList()
+        prefs.putStringList(CHIPS_KEY, emptyList())
+        prefs.putStringList(HISTORY_KEY, emptyList())
+    }
+
     companion object {
         const val HISTORY_CAP = 20
 
@@ -182,5 +221,6 @@ class QuickReplies(
          */
         private const val CHIPS_KEY = "quick_reply_chips"
         private const val HISTORY_KEY = "draft_history"
+        private const val HUB_KEY = "quick_reply_hub"
     }
 }

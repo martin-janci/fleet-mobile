@@ -4713,7 +4713,7 @@ class SessionViewModelTest {
         val unknown = SessionViewModel(ID, FakeFleetState(tools = tools), FakeActions().apply { tuneSetting = null; writingHelp = null }, backgroundScope)
         unknown.onDraftChange("tidy this")
         runCurrent()
-        assertFalse(unknown.state.value.canTune, "a setting it could not read counts as off")
+        assertTrue(unknown.state.value.canTune, "neither answer (an older hub): offered until the hub refuses it (review w05-4)")
 
         val on = SessionViewModel(ID, FakeFleetState(tools = tools), FakeActions().apply { tuneSetting = true }, backgroundScope)
         on.onDraftChange("tidy this")
@@ -4724,7 +4724,8 @@ class SessionViewModelTest {
     /**
      * Review w19-2: a token that may not read settings (`get_settings` not
      * listed to it, or refused) gates Tune on `fleet_health.writing_help`.
-     * Settings it could read still win; with neither answer, Tune stays off.
+     * Settings it could read still win; with neither answer (an older hub),
+     * Tune is offered until the hub refuses it (review w05-4).
      */
     @Test
     fun a_token_that_cannot_read_settings_gates_tune_on_the_hubs_writing_help() = runTest {
@@ -4750,7 +4751,8 @@ class SessionViewModelTest {
         assertEquals(1, refused.tuneSettingReads)
 
         val olderHub = FakeActions().apply { writingHelp = null }
-        assertFalse(canTune(tuneOnly, olderHub), "neither answer: off, never offered until refused")
+        assertTrue(canTune(tuneOnly, olderHub), "neither answer (an older hub): offered until refused, as before writing_help (review w05-4)")
+        assertEquals(1, olderHub.writingHelpReads, "an older hub's answer is final, not asked again")
 
         val settingsWin = FakeActions().apply { tuneSetting = false; writingHelp = listOf(PROMPT_TUNE_SETTING) }
         assertFalse(canTune(withSettings, settingsWin), "settings the token read win over the list")

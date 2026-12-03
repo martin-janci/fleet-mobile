@@ -37,6 +37,22 @@ class TestFlightWorkflowTest {
         assertTrue("contents: write" !in wf)
     }
 
+    /**
+     * Review w42-2: an upload is gated on CI for exactly the tagged commit,
+     * which must be on main, before anything is archived. The token stays
+     * read-only.
+     */
+    @Test
+    fun an_upload_waits_for_ci_on_the_tagged_commit() {
+        val gate = stepAt("Require CI on this commit")
+        assertTrue("if: steps.version.outputs.upload == 'true'" in gate, "a dispatch never uploads, so it is not held")
+        assertTrue("--workflow ci.yml --commit \"\$sha\" -L 1" in gate)
+        assertTrue("\"\$ci\" != \"completed success\"" in gate)
+        assertTrue("compare/\$sha...main" in gate, "a tag on a commit main does not hold is refused")
+        assertTrue(wf.indexOf("- name: Require CI on this commit") < wf.indexOf("- name: Archive"))
+        assertTrue("  actions: read" in wf.substringBefore("jobs:"))
+    }
+
     @Test
     fun the_tag_reaches_shell_only_through_env() {
         for (line in wf.lines().filter { it.trimStart().startsWith("run:") || it.startsWith("          ") }) {

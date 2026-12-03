@@ -67,9 +67,10 @@ import platform.Security.kSecValueData
  * `KeychainSecretsTest` (`shared/src/iosTest`) runs under `simctl spawn`, so the
  * binary is not an installed app, holds no entitlement, and `securityd` answers
  * `errSecNotAvailable` to everything. That makes it a good test of the
- * **refusal** path — an unreadable store reading as "not paired" rather than
- * crashing the app, and a write or clear that cannot land throwing rather than
- * lying — which is the production case this accessibility choice invites (see
+ * **refusal** path — a read, write or clear that cannot land throwing
+ * [KeychainFailure] rather than lying (a refused read is not "not paired";
+ * `AppSession.restore()` keeps the splash and reads again; review w38-3) —
+ * which is the production case this accessibility choice invites (see
  * [requireDeleted]).
  *
  * `KeychainRoundTripTests` (`iosApp/iosAppTests`) is an XCTest bundle hosted by
@@ -135,7 +136,13 @@ class KeychainSecrets(
         CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne)
         memScoped {
             val result = alloc<CFTypeRefVar>()
-            if (SecItemCopyMatching(query, result.ptr) != errSecSuccess) return@memScoped null
+            // "No item" is not paired; any other refusal is not an answer.
+            // `errSecInteractionNotAllowed` (a background launch before the
+            // first unlock) read as null published Unpaired over an intact
+            // credential, for the rest of the process (review w38-3).
+            val status = SecItemCopyMatching(query, result.ptr)
+            if (status == errSecItemNotFound) return@memScoped null
+            if (status != errSecSuccess) throw KeychainFailure(status)
             val data: CFDataRef = result.value?.reinterpret() ?: return@memScoped null
             try {
                 val bytes: CPointer<ByteVar> = CFDataGetBytePtr(data)?.reinterpret()
