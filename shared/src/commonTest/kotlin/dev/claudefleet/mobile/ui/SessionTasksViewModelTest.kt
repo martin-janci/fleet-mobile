@@ -275,8 +275,12 @@ class SessionTasksViewModelTest {
         val vm = tasksVm(opened = opened)
         runCurrent()
         vm.openSheet()
+        runCurrent()
+        // Review 12-08 w71-4: seen open first, so the check below is not vacuous.
+        assertTrue(vm.state.value.sheetOpen)
 
         vm.openTask(vm.state.value.suggested.single())
+        runCurrent()
 
         assertEquals(listOf("item:15"), opened)
         assertFalse(vm.state.value.sheetOpen)

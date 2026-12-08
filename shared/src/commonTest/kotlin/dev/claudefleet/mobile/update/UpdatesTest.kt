@@ -306,6 +306,8 @@ class UpdatesTest {
         assertIs<UpdatePhase.Refused>(vm.state.value.phase)
         assertEquals(0, installer.signatureChecks)
         vm.install()
+        // The install launches on the scope: let it run, or the check is vacuous (review 12-08 w71-4).
+        runCurrent()
         assertEquals(0, installer.installs)
     }
 

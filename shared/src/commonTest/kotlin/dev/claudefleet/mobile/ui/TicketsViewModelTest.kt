@@ -204,7 +204,10 @@ class TicketsViewModelTest {
         runCurrent()
 
         tickets.resume()
+        runCurrent()
+        assertNotNull(tickets.state.value.confirmResume, "seen asking first (review 12-08 w71-4)")
         tickets.cancelResume()
+        runCurrent()
         assertNull(tickets.state.value.confirmResume)
         tickets.confirmResume()
         runCurrent()

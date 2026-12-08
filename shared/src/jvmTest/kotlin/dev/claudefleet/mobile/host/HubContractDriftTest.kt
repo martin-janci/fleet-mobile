@@ -18,9 +18,12 @@ import kotlin.test.fail
  * `MIN_HUB_CONTRACT` is deliberately NOT compared here. The desktop raised
  * its own minimum to 3 because a pre-3 hub would silently misperform
  * `move_session { when: cancel }` (revision 2 added `MoveOutcome`/`dry_run`;
- * revision 3 gave `move_session` a `when` argument) — but this app never
- * calls `move_session` (see `ToolsTheAppMayCallTest`'s `permitted` set), so
- * that hazard does not apply to it. This app's minimum is its own floor, set
+ * revision 3 gave `move_session` a `when` argument). This app does call
+ * `move_session` (Move, with `dry_run` and `when: cancel`; it is in
+ * `ToolsTheAppMayCallTest`'s `permitted` set), and a pre-3 hub is kept off
+ * it by `HubCapabilities.moveSession`, which requires both `dry_run` and
+ * `when` in the tool's schema (review w09-8; corrected 12-08 w71-6), not by
+ * the minimum. Do not drop that capability check as redundant. This app's minimum is its own floor, set
  * by which hub release is still in production (0.2.34, revision 1), not a
  * mirror of the desktop's minimum — so drift in the desktop's `MIN` is not a
  * bug here and must not fail this test.
