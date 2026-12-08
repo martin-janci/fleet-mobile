@@ -56,7 +56,28 @@ data class Escalation(
 /** How many cards the chat draws; the rest are "N more in Needs you". */
 const val ESCALATIONS_SHOWN = 3
 
-fun escalationKey(row: SessionRow, bucket: TriageBucket): String = "${row.id}:${bucket.name.lowercase()}:${row.turnSeq}"
+/**
+ * A card's key for Later. A waiting card is also keyed by what it asks, as
+ * the desktop's is: one turn can ask twice, and Later on "may I git fetch"
+ * must not hide "may I git push --force" (review 12-08 w54-3).
+ */
+fun escalationKey(row: SessionRow, bucket: TriageBucket): String {
+    val key = "${row.id}:${bucket.name.lowercase()}:${row.turnSeq}"
+    if (bucket != TriageBucket.WAITING) return key
+    val asked = row.pendingForm?.formId ?: shortHash(row.pendingInput?.let { it.detail ?: it.question }.orEmpty())
+    return if (asked.isNotEmpty()) "$key:$asked" else key
+}
+
+/** The desktop's `shortHash`: FNV-1a over UTF-16 code units, base 36; "" for nothing. */
+internal fun shortHash(text: String): String {
+    if (text.isEmpty()) return ""
+    var h = 0x811c9dc5.toInt()
+    for (c in text) {
+        h = h xor c.code
+        h *= 0x01000193
+    }
+    return (h.toLong() and 0xffffffffL).toString(36)
+}
 
 /** Whether the hub still follows a thread: no mark (an older hub, a thread it does not name) counts as followed. */
 fun stillFollowed(mark: FollowMark?): Boolean = mark == null || (!mark.muted && mark.state == "following")

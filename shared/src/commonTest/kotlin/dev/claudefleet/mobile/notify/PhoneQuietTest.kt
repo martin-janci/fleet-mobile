@@ -53,7 +53,11 @@ class PhoneQuietTest {
         assertEquals(7 * 60 + 5, parseClock("07:05"))
         assertEquals(7 * 60 + 5, parseClock(" 7:05 "))
         assertEquals(0, parseClock("00:00"))
-        for (bad in listOf("", "7", "24:00", "07:60", "7:5", "ab:cd")) assertNull(parseClock(bad), bad)
+        for (bad in listOf("", "24:00", "07:60", "7:5", "ab:cd", "123", "2400")) assertNull(parseClock(bad), bad)
+        // Review 12-08 w57-6: what the number pad can type.
+        assertEquals(23 * 60, parseClock("23.00"))
+        assertEquals(23 * 60, parseClock("2300"))
+        assertEquals(7 * 60, parseClock("7"))
         assertEquals("07:05", clockText(7 * 60 + 5))
         assertEquals("00:00", clockText(24 * 60))
     }

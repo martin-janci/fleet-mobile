@@ -43,9 +43,13 @@ class FleetNotifyTest {
         assertEquals("failed", notifyStateOf("failed"))
         assertEquals("failed", notifyStateOf("stop_failed"))
         assertEquals("done", notifyStateOf(DONE_REASON))
-        for (r in listOf("stuck", "host_down", "account_limit", "no_credentials", "context_full")) {
+        for (r in listOf("stuck", "host_down", "account_limit", "no_credentials")) {
             assertEquals("blocked", notifyStateOf(r), r)
         }
+        // Review 12-08 w54-2: the desktop's buckets (attention_states.json).
+        assertEquals("needs_you", notifyStateOf("context_full"))
+        assertEquals("needs_you", notifyStateOf("stale_working"))
+        assertEquals("failed", notifyStateOf("ci_failing"))
     }
 
     @Test

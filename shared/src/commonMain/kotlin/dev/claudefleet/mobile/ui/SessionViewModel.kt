@@ -1388,9 +1388,10 @@ class SessionViewModel(
                 return@launch
             }
             local.update { it.copy(answering = false) }
-            // What is in the box now: the person may have edited it while the agent took the no.
-            val words = local.value.draft.ifBlank { current.draft }
-            deliver(words, clearDraft = true)
+            // What is in the box now: the person may have edited it while the
+            // agent took the no, or cleared it, and then nothing goes (review 12-08 w51-7).
+            val words = local.value.draft
+            if (words.isNotBlank()) deliver(words, clearDraft = true)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -2242,7 +2243,8 @@ class SessionViewModel(
         actions.rewind(sessionId, anchorUuid, MODE_REWIND)
         startOver()
         if (!awaitReplReady()) {
-            local.update { it.copy(draft = prompt) }
+            // After what is typed, never over it (review 12-08 w51-2).
+            local.update { it.copy(draft = if (it.draft.trim() == prompt.trim()) it.draft else appendToDraft(it.draft, prompt)) }
             return@runManagedThen RETRY_NOT_READY
         }
         try {
@@ -2250,7 +2252,8 @@ class SessionViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            local.update { it.copy(draft = prompt) }
+            // After what is typed, never over it (review 12-08 w51-2).
+            local.update { it.copy(draft = if (it.draft.trim() == prompt.trim()) it.draft else appendToDraft(it.draft, prompt)) }
             throw t
         }
         null

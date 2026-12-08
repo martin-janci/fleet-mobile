@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.claudefleet.mobile.model.ConvContext
 import dev.claudefleet.mobile.model.SessionRow
+import dev.claudefleet.mobile.model.relativeAgo
 import dev.claudefleet.mobile.model.relativeTime
 import dev.claudefleet.mobile.ui.theme.LocalStatusColors
 import dev.claudefleet.mobile.ui.theme.StatusTone
@@ -122,8 +123,9 @@ fun statusStripText(row: SessionRow?, context: ConvContext?, nowSeconds: Long, l
         "working" -> workingStrip(row, context, nowSeconds)
         "blocked" -> "waiting for you"
         "idle" -> {
-            val elapsed = relativeTime(row.lastStopAt, nowSeconds)
-            if (elapsed != null) "idle since $elapsed" else "idle"
+            // "idle 2 h ago", not "idle since 2 h" (review 12-08 w57-5).
+            val ago = relativeAgo(row.lastStopAt, nowSeconds)
+            if (ago != null) "idle $ago" else "idle"
         }
         null -> ""
         else -> statusWord(row.claudeStatus)
@@ -136,7 +138,7 @@ private fun workingStrip(row: SessionRow, context: ConvContext?, nowSeconds: Lon
     val pct = context?.pct ?: row.contextPct
     if (pct != null) {
         val stale = context?.stale == true
-        pieces += "ctx ${pct.roundToInt()} %" + if (stale) " (stale)" else ""
+        pieces += "ctx ${pct.roundToInt()}%" + if (stale) " (stale)" else ""
     }
     row.usageCostMicros?.let { pieces += formatUsd(it) }
     row.usageModel?.let { pieces += it }

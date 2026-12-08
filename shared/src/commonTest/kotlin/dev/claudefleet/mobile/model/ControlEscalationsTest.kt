@@ -83,6 +83,18 @@ class ControlEscalationsTest {
         assertEquals(1, escalations(listOf(asks.copy(turnSeq = 5)), null, setOf(key)).size)
     }
 
+    /** Review 12-08 w54-3: two asks in one turn are two cards, keyed as the desktop keys them (FNV-1a). */
+    @Test
+    fun a_later_on_one_ask_does_not_hide_another_ask_of_the_same_turn() {
+        val fetch = row(2, "asks", reason = "waiting", status = "blocked", turn = 4, pending = PendingInput("permission", "Run it?", detail = "Bash(git fetch)"))
+        val push = fetch.copy(pendingInput = PendingInput("permission", "Run it?", detail = "Bash(git push --force)"))
+        val key = escalationKey(fetch, TriageBucket.WAITING)
+        assertEquals("2:waiting:4:1j2kihu", key)
+        assertEquals("2:waiting:4:1pemuif", escalationKey(push, TriageBucket.WAITING))
+        assertTrue(escalations(listOf(fetch), null, setOf(key)).isEmpty())
+        assertEquals(1, escalations(listOf(push), null, setOf(key)).size)
+    }
+
     /** Review w16-6: a digit run past Int in a digest is no count, and never a crash. */
     @Test
     fun a_digest_with_an_absurd_more_count_still_parses() {

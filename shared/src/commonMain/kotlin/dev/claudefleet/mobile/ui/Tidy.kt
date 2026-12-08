@@ -12,10 +12,11 @@ enum class TidyChoice(val wire: String, val label: String) {
     // One name on every surface: the desktop's tidy.ts says "Clean up".
     SafeKill("safe_kill", "Clean up"),
     Kill("kill", "Kill"),
-    Archive("archive", "Archive only"),
-    Snooze("snooze", "Snooze 7 d"),
-    Never("never", "Never for this work"),
-    Keep("keep", "Keep $KEEP_DAYS d"),
+    // The desktop's words (tidy.ts, review 12-08 w56-7): Snooze and Keep read the same to a person.
+    Archive("archive", "Archive"),
+    Snooze("snooze", "Keep for $KEEP_DAYS days"),
+    Never("never", "Never"),
+    Keep("keep", "Keep for $KEEP_DAYS days"),
 }
 
 /** How long Keep (and Snooze) hold a session out of Tidy-up. */

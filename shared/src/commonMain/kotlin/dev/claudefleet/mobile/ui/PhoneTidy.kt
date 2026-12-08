@@ -208,7 +208,8 @@ private fun ResultRow(r: TidyApplyResult, state: TidyUiState, handlers: PhoneTid
         when {
             r.ok && !undone && r.action == TidyChoice.Archive.wire ->
                 TextButton(onClick = { handlers.onUndo(r.sessionId) }, enabled = !busy) { Text("Undo", color = o.accent) }
-            !r.ok -> TextButton(onClick = { handlers.onRetry(r.sessionId) }, enabled = !busy) { Text("Retry", color = o.accent) }
+            // A kill the hub's confirm gate held: Retry would only be held again (review 12-08 w53-6).
+            !r.ok && r.error != TIDY_NEEDS_YES -> TextButton(onClick = { handlers.onRetry(r.sessionId) }, enabled = !busy) { Text("Retry", color = o.accent) }
         }
     }
 }
