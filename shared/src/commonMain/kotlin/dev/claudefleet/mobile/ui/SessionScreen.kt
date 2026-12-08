@@ -45,7 +45,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +58,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -181,6 +181,8 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.material3.IconButtonDefaults
 import dev.claudefleet.mobile.ui.kit.Atom
 import dev.claudefleet.mobile.ui.kit.BottomSheet
@@ -1170,7 +1172,8 @@ fun SessionScreen(
                                         // A chip that sends is the reader answering: show
                                         // them the newest turn, where the answer will land.
                                         onSendQuick = { scrollToNewest(); onSendQuick(it) },
-                                        onFill = onDraftChange,
+                                        // A fill chip adds to what is typed (review 12-08 w51-6).
+                                        onFill = { onDraftChange(withHistoryEntry(state.draft, it)) },
                                         onAdd = onAddQuickReply,
                                         onEdit = onEditQuickReply,
                                         onRemove = onRemoveQuickReply,
@@ -1403,7 +1406,11 @@ private fun CompactSessionBar(state: SessionUiState, onBack: () -> Unit, onExpan
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(COMPACT_BAR_HEIGHT)
+                    // At least the bar's height; taller when a large font needs it
+                    // (review 12-08 w43-5). Intrinsic, so the tap target's
+                    // fillMaxHeight fills the bar, not the screen.
+                    .heightIn(min = COMPACT_BAR_HEIGHT)
+                    .height(IntrinsicSize.Min)
                     .padding(start = 4.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -3482,9 +3489,16 @@ private fun QuickReplyChip(
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box {
+        // The chip is the one node a screen reader sees: its own click is the
+        // real one and it carries the long press as an action, so a double
+        // tap under TalkBack sends (review 12-08 w43-1). The overlay below
+        // takes touch only, through pointerInput, which adds no semantics.
         SuggestionChip(
-            onClick = {},
+            onClick = { if (enabled) onClick() },
             enabled = enabled,
+            modifier = Modifier.semantics {
+                if (onLongClick != null) onLongClick(label = "Edit quick reply") { onLongClick(); true }
+            },
             label = {
                 // The mark is its own Text so the caption stays the chip's
                 // exact text — for a screen reader and for a test finding it.
@@ -3504,14 +3518,21 @@ private fun QuickReplyChip(
             },
             interactionSource = interaction,
         )
+        val tap by rememberUpdatedState(onClick)
+        val hold by rememberUpdatedState(onLongClick)
+        val on by rememberUpdatedState(enabled)
         Box(
-            modifier = Modifier.matchParentSize().combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onLongClickLabel = onLongClick?.let { "Edit quick reply" },
-                onLongClick = onLongClick,
-                onClick = { if (enabled) onClick() },
-            ),
+            modifier = Modifier.matchParentSize().pointerInput(interaction) {
+                detectTapGestures(
+                    onPress = { at ->
+                        val press = PressInteraction.Press(at)
+                        interaction.emit(press)
+                        interaction.emit(if (tryAwaitRelease()) PressInteraction.Release(press) else PressInteraction.Cancel(press))
+                    },
+                    onLongPress = { hold?.invoke() },
+                    onTap = { if (on) tap() },
+                )
+            },
         )
     }
 }

@@ -161,8 +161,9 @@ fun controlBlockedLine(blocked: String?, host: String?, fallback: String? = null
         // claude-fleet #913) and tells it what happened; Wake does it now.
         "lost" -> "Control's session was lost. Fleet restarts it by itself within a minute or two and tells it what happened; Wake restarts it now."
         "no_mcp" -> "Control cannot reach the hub's tools. Waking it restarts it with them."
-        "token_revoked" -> "Control's token was revoked. Mint a new one on the desktop: Settings › Devices."
-        "no_host" -> "Control has no host to run on. Choose one on the desktop: Settings › Control."
+        // Review 12-08 w56-1: the places that can fix it, and an expired token is not a revocation.
+        "token_revoked" -> "Control's token was revoked or expired. Replace Control from the desktop's Control panel: it starts a new session with a new token."
+        "no_host" -> "Control's host isn't in this fleet. Add that host, or have the hub's operator start the hub with --operator-host <alias>."
         // The desktop moves it without asking; the phone offers the same move
         // as its one button, since nothing else here can unstick it.
         "host_down" -> if (fallback != null) {
@@ -353,7 +354,13 @@ class ControlViewModel(
                 local.update { it.copy(waking = false) }
                 throw e
             } catch (t: Throwable) {
-                local.update { it.copy(waking = false, error = friendlyWrite(t)) }
+                // Nothing was sent: a start that outlasted the call is still starting (review 12-08 w56-8).
+                val words = if (mayHaveRun(t)) {
+                    Friendly("Control may still be starting", "Wait a moment; this screen updates when it is up. Wake again only if it doesn't.", isError = true, details = explain(t))
+                } else {
+                    friendly(t)
+                }
+                local.update { it.copy(waking = false, error = words) }
                 // Starting a session can outlast the call's timeout and still
                 // land: ask what is true now rather than say "not running".
                 readStatus()
@@ -580,6 +587,8 @@ fun ConfirmCards(state: ControlUiState, onAnswer: (String, Boolean) -> Unit, onH
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (c in state.confirms) {
             val busy = c.nonce in state.answering
+            // Which answer is in flight, so a Deny never reads "Approving…" (review 12-08 w52-9).
+            var pressed by remember(c.nonce) { mutableStateOf<Boolean?>(null) }
             Surface(
                 color = o.bgPane,
                 border = BorderStroke(1.dp, o.statusWaiting),
@@ -606,15 +615,15 @@ fun ConfirmCards(state: ControlUiState, onAnswer: (String, Boolean) -> Unit, onH
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(
-                            onClick = { onAnswer(c.nonce, false) },
+                            onClick = { pressed = false; onAnswer(c.nonce, false) },
                             enabled = !busy,
                             modifier = Modifier.testTag(CONFIRM_DENY_TAG + c.nonce),
-                        ) { Text("Deny") }
+                        ) { Text(if (busy && pressed == false) "Denying…" else "Deny") }
                         OutlinedButton(
-                            onClick = { onAnswer(c.nonce, true) },
+                            onClick = { pressed = true; onAnswer(c.nonce, true) },
                             enabled = !busy,
                             modifier = Modifier.testTag(CONFIRM_APPROVE_TAG + c.nonce),
-                        ) { Text(if (busy) "Sending…" else "Approve") }
+                        ) { Text(if (busy && pressed != false) "Approving…" else "Approve") }
                         Spacer(Modifier.weight(1f))
                         TextButton(
                             onClick = { onHide(c.nonce) },

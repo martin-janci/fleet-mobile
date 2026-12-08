@@ -1,5 +1,8 @@
 package dev.claudefleet.mobile.ui
 
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.heightIn
+import dev.claudefleet.mobile.ui.theme.OrbitTokens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -291,7 +294,13 @@ fun InboxScreen(
                     InboxView.Running -> runningList.size
                     InboxView.DoneToday -> doneTodayList.size
                 }
-                FilterChip(selected = v == view, onClick = { view = v }, label = { Text("${v.label} $n") })
+                // Exclusive: said as a radio choice, not a check box (review 12-08 w43-3).
+                FilterChip(
+                    selected = v == view,
+                    onClick = { view = v },
+                    label = { Text("${v.label} $n") },
+                    modifier = Modifier.exclusiveChoice("${v.label} $n", v == view) { view = v },
+                )
             }
         }
         if (view != InboxView.NeedsYou) {
@@ -375,7 +384,8 @@ fun InboxScreen(
                                 word = StatusWord.NEEDS_YOU,
                                 lead = phoneLead(StatusWord.NEEDS_YOU, live),
                                 age = relativeTime(a.createdAt.takeIf { it > 0 }, nowSeconds),
-                                onClick = {},
+                                // No tap: the answer buttons are below (review 12-08 w43-8).
+                                onClick = null,
                                 chips = { OrbitChip("Agent") },
                             )
                             AgentActionButtons(a, agentActions, onApproveAction, onRejectAction)
@@ -668,7 +678,11 @@ private fun InboxRowButtons(
                 it,
                 color = o.fg2,
                 fontSize = 12.sp,
-                modifier = Modifier.clickable(onClickLabel = "Dismiss") { handlers.onDismissNotice(row.id) },
+                // The touch minimum, not the 12 sp line (review 12-08 w43-4).
+                modifier = Modifier
+                    .heightIn(min = OrbitTokens.spacing("touch-min").dp)
+                    .clickable(onClickLabel = "Dismiss") { handlers.onDismissNotice(row.id) }
+                    .wrapContentHeight(Alignment.CenterVertically),
             )
         }
     }

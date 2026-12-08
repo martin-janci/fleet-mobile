@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -924,7 +925,7 @@ internal fun WizardFooter(
             OutlinedButton(
                 onClick = onBackTap,
                 enabled = editable,
-                modifier = Modifier.weight(1f).height(touch),
+                modifier = Modifier.weight(1f).heightIn(min = touch),
                 border = BorderStroke(1.dp, o.controlBorder),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = o.fg2),
                 shape = RoundedCornerShape(OrbitTokens.radius("radius-md").dp),
@@ -932,7 +933,7 @@ internal fun WizardFooter(
             Button(
                 onClick = onPrimary,
                 enabled = primaryEnabled,
-                modifier = Modifier.weight(1f).height(touch),
+                modifier = Modifier.weight(1f).heightIn(min = touch),
                 colors = ButtonDefaults.buttonColors(containerColor = o.accent, contentColor = o.accentFg),
                 shape = RoundedCornerShape(OrbitTokens.radius("radius-md").dp),
             ) { Text(primaryLabel, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }

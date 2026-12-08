@@ -1,5 +1,6 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.ui.theme.OrbitTokens
 import dev.claudefleet.mobile.model.playbookActivity
 import dev.claudefleet.mobile.model.relativeAgo
 import androidx.compose.ui.semantics.Role
@@ -308,7 +309,8 @@ internal fun FieldRow(
         Row(
             // A switch row is the switch: its label is what a screen reader reads.
             modifier = if (isSwitch) {
-                Modifier.toggleable(value = value == "true", enabled = !busy, role = Role.Switch) {
+                // The touch minimum tall (review 12-08 w43-4): the Switch alone is 32 dp.
+                Modifier.heightIn(min = OrbitTokens.spacing("touch-min").dp).toggleable(value = value == "true", enabled = !busy, role = Role.Switch) {
                     onSet(d.key, if (it) "true" else "false")
                 }
             } else Modifier,

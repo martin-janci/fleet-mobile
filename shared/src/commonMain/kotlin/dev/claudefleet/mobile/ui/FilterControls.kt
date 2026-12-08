@@ -34,6 +34,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.claudefleet.mobile.model.Facet
@@ -201,7 +204,11 @@ internal fun ChipFlow(content: @Composable FlowRowScope.() -> Unit) {
     ) { content() }
 }
 
-/** One choice of a single-choice group: *Any* is every group's reset. */
+/**
+ * One choice of a single-choice group: *Any* is every group's reset. Said as
+ * a radio button with its selected state, not M3's check box, because the
+ * choices are exclusive (review 12-08 w43-3).
+ */
 @Composable
 internal fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, leadingIcon: (@Composable () -> Unit)? = null) {
     FilterChip(
@@ -209,9 +216,21 @@ internal fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, l
         onClick = onClick,
         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = leadingIcon,
-        modifier = Modifier.widthIn(max = 240.dp),
+        modifier = Modifier.widthIn(max = 240.dp).exclusiveChoice(label, selected, onClick),
     )
 }
+
+/**
+ * The semantics of one exclusive choice: its label (as text, so a test finds
+ * it by text as before), Role.RadioButton, selected, and the tap.
+ */
+internal fun Modifier.exclusiveChoice(label: String, selected: Boolean, onClick: () -> Unit): Modifier =
+    clearAndSetSemantics {
+        text = AnnotatedString(label)
+        role = Role.RadioButton
+        this.selected = selected
+        onClick { onClick(); true }
+    }
 
 /**
  * A labelled switch, the whole row one 48 dp toggle — a screen reader hears

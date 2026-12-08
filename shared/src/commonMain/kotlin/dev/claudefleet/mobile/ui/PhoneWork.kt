@@ -1,5 +1,7 @@
 package dev.claudefleet.mobile.ui
 
+import androidx.compose.foundation.layout.wrapContentHeight
+import dev.claudefleet.mobile.ui.components.isWebUrl
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -477,9 +479,10 @@ internal fun PhoneTaskRow(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
-                        .heightIn(min = 32.dp)
+                        .heightIn(min = OrbitTokens.spacing("touch-min").dp)
                         .clickable(onClick = onOpenSession)
                         .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .wrapContentHeight(Alignment.CenterVertically)
                         .testTag(WORK_ROW_SESSION_TAG),
                 )
             }
@@ -490,9 +493,10 @@ internal fun PhoneTaskRow(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
-                        .heightIn(min = 32.dp)
+                        .heightIn(min = OrbitTokens.spacing("touch-min").dp)
                         .clickable(onClick = onStart)
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .wrapContentHeight(Alignment.CenterVertically),
                 )
             }
         }
@@ -705,7 +709,8 @@ fun PhoneTaskScreen(
                     OwnTaskControls(state, h)
                     TicketCheckCard(state, h)
                     TaskResultBlock(state, h, nowSeconds)
-                    task.url?.takeIf { it.isNotBlank() }?.let { url ->
+                    // Only http(s): the tracker's text does not name a scheme (review 12-08 w11-4).
+                    task.url?.takeIf(::isWebUrl)?.let { url ->
                         val uri = LocalUriHandler.current
                         Text(
                             "Open in ${task.trackerName?.takeIf { it.isNotBlank() } ?: "the tracker"}",
@@ -911,7 +916,7 @@ private fun PastCard(link: WorkTaskLink, state: TaskUiState, handlers: PhoneTask
                 TextButton(onClick = { h.onSummarize(link) }, enabled = state.summarizing == null) { Text("Summarize", color = o.accent) }
             }
             if (link.sessionId != null) TextButton(onClick = { h.onOpenSession(link) }) { Text("Open session", color = o.accent) }
-            link.prUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            link.prUrl?.takeIf(::isWebUrl)?.let { url ->
                 TextButton(onClick = { runCatching { uri.openUri(url) } }) { Text(prLabel(url), color = o.accent) }
             }
         }

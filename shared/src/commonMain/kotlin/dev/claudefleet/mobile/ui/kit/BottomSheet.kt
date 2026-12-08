@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -129,7 +129,7 @@ fun SheetBody(
         Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
                 onClick = onCancel,
-                modifier = Modifier.weight(1f).height(touch),
+                modifier = Modifier.weight(1f).heightIn(min = touch),
                 border = BorderStroke(1.dp, o.controlBorder),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = o.fg2),
                 shape = RoundedCornerShape(OrbitTokens.radius("radius-md").dp),
@@ -138,7 +138,7 @@ fun SheetBody(
                 Button(
                     onClick = primary.onClick,
                     enabled = primary.enabled,
-                    modifier = Modifier.weight(1f).height(touch),
+                    modifier = Modifier.weight(1f).heightIn(min = touch),
                     colors = ButtonDefaults.buttonColors(containerColor = o.accent, contentColor = o.accentFg),
                     shape = RoundedCornerShape(OrbitTokens.radius("radius-md").dp),
                 ) { Text(primary.label, fontSize = 15.sp) }
