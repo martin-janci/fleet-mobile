@@ -1,5 +1,6 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.ui.components.isWebUrl
 import dev.claudefleet.mobile.model.relativeAgo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -273,7 +274,8 @@ private fun Facts(row: SessionRow, branch: String?, now: Long, sessions: List<Se
         }
         row.contextPct?.let { Fact("Context", "${it.toInt()} %") }
         row.prUrl?.let { url ->
-            Fact("Pull request", url, onClick = { runCatching { uri.openUri(url) } })
+            // A link only for http(s) (review 12-08 w11-4); any other text is shown, not opened.
+            Fact("Pull request", url, onClick = if (isWebUrl(url)) ({ runCatching { uri.openUri(url) } }) else null)
         }
         ciFact(row)?.let { Fact("CI", it) }
         if (row.tags.isNotEmpty()) Fact("Tags", row.tags.joinToString(", "))

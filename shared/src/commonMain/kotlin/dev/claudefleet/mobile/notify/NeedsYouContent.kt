@@ -80,6 +80,13 @@ fun needsYouCategory(kind: NotifyKind, retryable: Boolean = false): String = whe
     NotifyKind.DONE -> NEEDS_YOU_DONE_CATEGORY
 }
 
+/**
+ * The button-less category of a failed routine and the quiet-hours summary:
+ * registered for its hidden-preview placeholder alone, so a locked iPhone
+ * shows their title rather than a bare "Notification" (review 12-08 w05-4).
+ */
+const val PLAIN_CATEGORY: String = "fleet.plain"
+
 /** Every category with its buttons — what iOS registers, all at once, so one never replaces another. */
 fun needsYouCategories(): Map<String, List<NotifyAction>> =
     NotifyKind.entries.flatMap { kind -> listOf(false, true).map { r -> needsYouCategory(kind, r) to needsYouActions(kind, r) } }.toMap()

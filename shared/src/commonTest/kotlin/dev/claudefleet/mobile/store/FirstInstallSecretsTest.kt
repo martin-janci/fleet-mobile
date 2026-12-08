@@ -48,4 +48,15 @@ class FirstInstallSecretsTest {
         store.refuse = false
         assertNull(secrets.read())
     }
+
+    @Test
+    fun an_update_from_a_build_before_the_marker_keeps_its_pairing() = runTest {
+        // Review 12-08 w05-1: earlier builds never wrote the marker.
+        val prefs = FakePrefs().apply { putStringList("hub.fleet_id", listOf("https://fleet.example.com", "f1")) }
+        val store = Store(credential)
+        val secrets = FirstInstallSecrets(store, prefs) { true }
+        assertEquals(credential, secrets.read())
+        assertEquals(listOf("1"), prefs.getStringList(INSTALL_SEEN_PREF), "marked, so a later Forget and re-pair is not mistaken either")
+        assertEquals(credential, store.stored)
+    }
 }

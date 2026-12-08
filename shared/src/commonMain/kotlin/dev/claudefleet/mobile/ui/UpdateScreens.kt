@@ -1,5 +1,6 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.ui.components.isWebUrl
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -98,7 +99,7 @@ fun UpdateCard(release: ReleaseInfo, appVersion: String, onOpen: () -> Unit, mod
                 modifier = Modifier.heightIn(min = OrbitTokens.spacing("touch-min").dp),
                 colors = ButtonDefaults.buttonColors(containerColor = o.accent, contentColor = o.bg),
             ) { Text("Download", fontSize = 15.sp) }
-            if (release.pageUrl.isNotBlank()) {
+            if (isWebUrl(release.pageUrl)) {
                 TextButton(onClick = { uri.openUri(release.pageUrl) }) { Text("Full notes", color = o.accent, fontSize = 15.sp) }
             }
         }

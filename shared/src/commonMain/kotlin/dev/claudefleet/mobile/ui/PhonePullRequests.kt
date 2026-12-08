@@ -1,5 +1,6 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.ui.components.isWebUrl
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,7 +88,12 @@ fun PhonePullRequestsSheet(
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (f in PrFilter.entries) {
-                FilterChip(selected = f == state.filter, onClick = { handlers.onSetFilter(f) }, label = { Text(f.label) })
+                FilterChip(
+                    selected = f == state.filter,
+                    onClick = { handlers.onSetFilter(f) },
+                    label = { Text(f.label) },
+                    modifier = Modifier.exclusiveChoice(f.label, f == state.filter) { handlers.onSetFilter(f) },
+                )
             }
         }
         Column(modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
@@ -103,7 +109,7 @@ fun PhonePullRequestsSheet(
                 val live = pr.sessionId?.let(sessionLive) == true
                 val merged = pr.state.equals("MERGED", ignoreCase = true)
                 val sessionId = pr.sessionId
-                val openPr: (() -> Unit)? = if (pr.url.isBlank()) null else {
+                val openPr: (() -> Unit)? = if (!isWebUrl(pr.url)) null else {
                     { runCatching { uri.openUri(pr.url) } }
                 }
                 val openSession: (@Composable RowScope.() -> Unit)? = if (sessionId == null || !live) null else {

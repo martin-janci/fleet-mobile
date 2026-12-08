@@ -71,8 +71,8 @@ class TheBackGestureReachesTheNavigatorTest {
         val calls = Regex("""BackHandler\(enabled = ([^)]+\)?)\)""").findAll(app).map { it.groupValues[1].trim() }.toList()
         if (calls.isEmpty()) fail("BackHandler is not called with an explicit `enabled`")
 
-        // The lock's comes first in the file (it is in `App`, over FleetRoute); the navigator's is FleetRoute's first.
-        assertEquals("nav.isPushed(screen)", calls[1])
+        // The navigator's is FleetRoute's first, and the first in the file: the lock has none (review 12-08 w05-5).
+        assertEquals("nav.isPushed(screen)", calls[0])
         assertTrue(
             Regex("""BackHandler\(enabled = nav\.isPushed\(screen\)\)\s*\{\s*nav\.back\(\)\s*\}""").containsMatchIn(app),
             "the handler must call nav.back() and nothing else",
@@ -110,9 +110,9 @@ class TheBackGestureReachesTheNavigatorTest {
      * up over Hosts, so back leaves it (the job runs on the hub) first; the
      * Radar's (adding a host, redesign 14.12) the same while it is open.
      * The full-screen covers take the gesture so it never pops a screen
-     * hidden under them (review r09 F8): the lock (first, in `App`) and the
-     * help picker, fleet check and first import (last in FleetRoute) swallow
-     * it; What's new closes on it.
+     * hidden under them (review r09 F8): the help picker, fleet check and first import (last in FleetRoute) swallow
+     * it; What's new closes on it. The lock takes none: the fleet is not
+     * composed under it, so Back leaves the app (review 12-08 w05-5).
      */
     @Test
     fun there_is_exactly_one() {
@@ -123,7 +123,6 @@ class TheBackGestureReachesTheNavigatorTest {
         val enables = Regex("""BackHandler\(enabled = ([^)]+\)?)\)""").findAll(app).map { it.groupValues[1].trim() }.toList()
         assertEquals(
             listOf(
-                "locked",
                 "nav.isPushed(screen)",
                 "companyState.openId != null",
                 "addHostState.open",
