@@ -1,5 +1,6 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.net.HubError
 import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.data.UsageActions
 import dev.claudefleet.mobile.model.AccountRow
@@ -304,15 +305,19 @@ class UsageViewModel(
             }
             if (withAccounts && caps.autoSwitch) {
                 // Quiet on failure: a pairing that speaks for no person is
-                // refused it, and the rest of the screen is still good.
-                val view = try {
-                    actions.autoSwitch()
+                // refused it (a tool refusal hides the rows), and the rest of
+                // the screen is still good. Any other failure keeps the last
+                // answer, so a blip does not hide the switch (review 12-08 w34-7).
+                try {
+                    val view = actions.autoSwitch()
+                    local.update { it.copy(autoSwitch = view) }
                 } catch (e: CancellationException) {
                     throw e
+                } catch (t: HubError.Tool) {
+                    local.update { it.copy(autoSwitch = null) }
                 } catch (_: Throwable) {
-                    null
+                    // Kept as it was.
                 }
-                local.update { it.copy(autoSwitch = view) }
             }
             failure?.let { t -> local.update { it.copy(error = friendly(t)) } }
         } finally {

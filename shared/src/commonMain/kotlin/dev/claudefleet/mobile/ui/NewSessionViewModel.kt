@@ -23,6 +23,7 @@ import dev.claudefleet.mobile.model.StartStepState
 import dev.claudefleet.mobile.model.folding
 import dev.claudefleet.mobile.model.newStartToken
 import dev.claudefleet.mobile.model.planDate
+import dev.claudefleet.mobile.model.planFirstBrief
 import dev.claudefleet.mobile.model.withPlanFirst
 import dev.claudefleet.mobile.epochSeconds
 import dev.claudefleet.mobile.model.HostRow
@@ -788,11 +789,24 @@ class NewSessionViewModel(
         // The person's own branch, only when they edited the draft: the
         // draft itself is what the hub would name anyway, never sent as theirs.
         val worktree = s.ticketBranch.trim().takeIf { s.ticketBranchEditable && s.ticketBranchEdited && it.isNotEmpty() }
-        val message = firstPrompt(s)
+        // A hub that takes `plan_first` puts the paragraph under the ticket's
+        // brief in the one first prompt; the typed words follow on their own
+        // (review 12-08 w54-1). An older hub gets the paragraph as before.
+        val plan = if (s.planFirst && fleet.capabilities.value.accepts(WORK_LINK, PLAN_FIRST)) {
+            val at = now()
+            planFirstBrief(planDate(at, utcOffset(at)))
+        } else {
+            null
+        }
+        val message = if (plan != null) s.firstMessage.trim().takeIf { s.firstMessageAvailable && it.isNotEmpty() } else firstPrompt(s)
         local.update { it.copy(creating = true, error = null, startToken = null, startSteps = null) }
         return callScope.launch {
             try {
-                val row = if (worktree != null) actions.start(key, host, s.projectId, worktree) else actions.start(key, host, s.projectId)
+                val row = when {
+                    plan != null -> actions.start(key, host, s.projectId, worktree, plan)
+                    worktree != null -> actions.start(key, host, s.projectId, worktree)
+                    else -> actions.start(key, host, s.projectId)
+                }
                 if (message != null) sendFirstMessage(row.id, message)
                 local.update { it.copy(creating = false) }
                 onCreated(row.id)
@@ -1060,6 +1074,7 @@ class NewSessionViewModel(
 private const val START = "start"
 private const val PREVIEW_START = "preview_start"
 private const val WORKTREE = "worktree"
+private const val PLAN_FIRST = "plan_first"
 private const val PROFILE = "profile"
 private const val START_TOKEN = "start_token"
 private const val AGENT = "agent"

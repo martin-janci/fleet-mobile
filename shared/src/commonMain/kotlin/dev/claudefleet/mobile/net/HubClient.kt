@@ -456,9 +456,13 @@ class HubClient(
      * counters). The hub owns that list and widens it when a screen starts
      * reading a new column. A hub that predates the view ignores the key, and
      * `summary=false` still gets it full rows.
+     *
+     * `include_lost`: the hub leaves lost rows out unless asked, and the phone
+     * draws them (Lost · host rebooted, Resume, Dismiss). Without it every
+     * re-list dropped what a frame had shown (review 12-08 w55-1).
      */
     suspend fun listSessions(): List<SessionRow> =
-        call("list_sessions", buildJsonObject { put("summary", false); put("view", "phone") }) {
+        call("list_sessions", buildJsonObject { put("summary", false); put("view", "phone"); put("include_lost", true) }) {
             json.decodeFromJsonElement(ListSerializer(SessionRow.serializer()), it)
         }
 
@@ -2717,15 +2721,29 @@ class HubClient(
      * Start work on a ticket: the hub resolves it, refuses a duplicate with
      * `E_EXISTS` naming the live session, names the worktree and creates the
      * session. [projectId] null lets the hub pick the project that last worked
-     * on the key's prefix. No brief: the phone never edits one.
+     * on the key's prefix.
+     *
+     * Always `with_brief`: the hub builds the ticket's brief only when asked
+     * (`with_brief` defaults to false), and the desktop always asks, so a
+     * start from the phone reaches Claude with the ticket too (review 12-08
+     * w54-1). The phone never edits the brief. [planFirst], when given, is
+     * the Plan first paragraph the hub puts under the brief in one prompt.
      */
-    suspend fun startWork(key: String, hostAlias: String, projectId: Long? = null, worktree: String? = null): SessionRow =
+    suspend fun startWork(
+        key: String,
+        hostAlias: String,
+        projectId: Long? = null,
+        worktree: String? = null,
+        planFirst: String? = null,
+    ): SessionRow =
         call(
             "work_link",
             buildJsonObject {
                 put("action", "start")
                 put("key", key)
                 put("host_alias", hostAlias)
+                put("with_brief", true)
+                planFirst?.takeIf { it.isNotBlank() }?.let { put("plan_first", it) }
                 projectId?.let { put("project_id", it) }
                 // The person's own branch name; absent, the hub names it from the ticket.
                 worktree?.takeIf { it.isNotBlank() }?.let { put("worktree", it) }
@@ -2757,7 +2775,7 @@ class HubClient(
      *
      * Never with `force_cross_org`: a repository the org rule refuses comes
      * back in [MultiStart.failed], and the phone says so and stops there
-     * (decision D15). No brief, as with [startWork].
+     * (decision D15). With the hub's ticket brief, as [startWork].
      */
     suspend fun startWorkMany(key: String, hostAlias: String, projectIds: List<Long>): MultiStart =
         call(
@@ -2766,6 +2784,7 @@ class HubClient(
                 put("action", "start")
                 put("key", key)
                 put("host_alias", hostAlias)
+                put("with_brief", true)
                 putJsonArray("project_ids") { projectIds.forEach { add(it) } }
             },
         ) { json.decodeFromJsonElement(MultiStart.serializer(), it) }

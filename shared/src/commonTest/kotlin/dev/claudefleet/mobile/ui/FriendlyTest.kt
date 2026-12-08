@@ -58,6 +58,24 @@ class FriendlyTest {
         assertEquals("May have gone through", friendlyWrite(HubError.Tool("E_SSH_TIMEOUT", "x")).title)
     }
 
+    /** Review 12-08 w34-6: an answer this build cannot decode is not "Cannot reach the hub". */
+    @Test
+    fun an_unreadable_answer_is_not_a_network_failure() {
+        val f = friendly(HubError.Transport(kotlinx.serialization.SerializationException("null for a non-null field")))
+        assertEquals("The hub's answer couldn't be read", f.title)
+        assertEquals("Cannot reach the hub", friendly(HubError.Transport(IllegalStateException("x"))).title)
+    }
+
+    /** Review 12-08 w33-4: a failed Add host over SSH is not "refused", and ssh's reason picks the step. */
+    @Test
+    fun a_failed_probe_says_the_host_could_not_be_reached_and_what_to_do() {
+        val details = buildJsonObject { put("ssh_failure", buildJsonObject { put("kind", "host_key_unknown") }) }
+        val f = friendly(HubError.Tool("E_PROBE", "ssh mercury: host key not in known_hosts; exited Some(255): …", details))
+        assertEquals("Couldn't reach the host over SSH", f.title)
+        assertTrue("known_hosts" in f.body)
+        assertEquals("Couldn't reach the host over SSH", friendly(HubError.Tool("E_PROBE", "log text")).title)
+    }
+
     @Test
     fun transport_and_unknown_throwables_keep_the_token_rule() {
         val f = friendly(RuntimeException("Bearer abc123"))

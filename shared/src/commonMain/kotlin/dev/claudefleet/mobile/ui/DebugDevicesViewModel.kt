@@ -219,7 +219,7 @@ fun deviceLine(d: DebugDevice, nowSeconds: Long): String {
     ).joinToString(" ").ifBlank { null }
     val held = d.claimedBy?.let { holder ->
         listOfNotNull(
-            "held by ${holderName(holder)}",
+            if (d.claimedByYou == true) "held by you" else "held by ${holderName(holder)}",
             d.claimNote?.takeIf { it.isNotBlank() },
             d.claimedUntil?.let { relativeWithin(it, nowSeconds) }?.let { "$it left" },
             queueLine(d),
@@ -275,7 +275,9 @@ fun holderName(holder: String): String = when {
 fun deviceMoves(d: DebugDevice): List<DeviceMove> = buildList {
     val virtual = d.kind == "emulator" || d.kind == "simulator"
     if (d.claimedBy == null && d.ready) add(DeviceMove.Claim)
-    if (d.claimedBy != null && d.queuePlace == null) add(DeviceMove.Queue)
+    // Not in line for one's own claim: the hub would re-claim it and drop its
+    // note and end (review 12-08 w55-3).
+    if (d.claimedBy != null && d.queuePlace == null && d.claimedByYou != true) add(DeviceMove.Queue)
     if (d.claimedBy != null && d.queuePlace != null) add(DeviceMove.LeaveLine)
     if (d.claimedBy != null && d.queuePlace == null) add(DeviceMove.Release)
     if (virtual && !d.ready && d.state != "unauthorized") add(DeviceMove.Boot)

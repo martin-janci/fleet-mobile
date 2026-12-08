@@ -35,6 +35,11 @@ data class DebugDevice(
     @SerialName("claimed_by") val claimedBy: String? = null,
     @SerialName("claim_note") val claimNote: String? = null,
     @SerialName("claimed_until") val claimedUntil: Long? = null,
+    /**
+     * The claim is this device's own (claude-fleet #1148). Null from an older
+     * hub, which reads as someone else's (review 12-08 w55-3).
+     */
+    @SerialName("claimed_by_you") val claimedByYou: Boolean? = null,
     /** Who waits for the claim, first in line first; each gets it in turn. */
     val queue: List<QueuedHolder> = emptyList(),
     /** How many wait: [queue]'s length. */

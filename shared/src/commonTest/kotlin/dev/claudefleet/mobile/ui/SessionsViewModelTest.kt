@@ -132,6 +132,28 @@ class SessionsViewModelTest {
         assertNotNull(vm.state.value.error)
     }
 
+    /** Review 12-08 w34-2: back to Connected (after the `ready` re-list), the pull's banner goes. */
+    @Test
+    fun a_failed_pulls_banner_goes_once_the_stream_is_back() = runTest {
+        val fleet = object : FleetState by FakeFleet(rows = listOf(session(1))) {
+            override val status = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Connected("0.9.3"))
+            override suspend fun refresh() {
+                throw HubError.Transport(IllegalStateException("x"))
+            }
+        }
+        val vm = SessionsViewModel(fleet, backgroundScope)
+        runCurrent()
+        vm.refresh().join()
+        runCurrent()
+        assertNotNull(vm.state.value.error)
+
+        fleet.status.value = ConnectionStatus.Reconnecting(1, "x")
+        runCurrent()
+        fleet.status.value = ConnectionStatus.Connected("0.9.3")
+        runCurrent()
+        assertNull(vm.state.value.error)
+    }
+
     @Test
     fun sessions_are_grouped_by_host_then_project() = runTest {
         val fleet = FakeFleet(

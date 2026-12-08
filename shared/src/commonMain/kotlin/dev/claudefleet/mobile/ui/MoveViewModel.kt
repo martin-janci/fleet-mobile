@@ -156,7 +156,7 @@ class MoveViewModel(
         val target = l.target ?: return@launch
         if (!allowed() || l.busy) return@launch
         local.update { it.copy(busy = true, error = null) }
-        guarded {
+        guarded(moving = true) {
             when (val out = actions.move(sessionId, target, l.keepSource, l.whenIdle)) {
                 is MoveOutcome.Moved -> {
                     local.update { it.copy(open = false, warnings = out.warnings) }
@@ -175,7 +175,7 @@ class MoveViewModel(
      * session screen; review w09-7), or a move the hub is still doing after
      * the phone stopped waiting for the answer (review w09-6).
      */
-    private fun understood(t: Throwable): Boolean {
+    private fun understood(t: Throwable, moving: Boolean): Boolean {
         val target = local.value.target
         if (t is HubError.Tool && t.code == "E_INVALID_STATE" && "already waiting to move" in t.message && target != null) {
             // The hub keeps one wait per session; its host and deadline are
@@ -185,7 +185,9 @@ class MoveViewModel(
             scope.launch { adoptRecordedWait(replace = true) }
             return true
         }
-        if (t is HubError.Transport && "Timeout" in t.message.orEmpty()) {
+        // Only a move that left the phone: a connect timeout never did, and a
+        // preview or a cancel moves nothing (review 12-08 w71-3).
+        if (moving && t is HubError.Transport && !t.neverSent && "Timeout" in t.message.orEmpty()) {
             local.update {
                 it.copy(
                     error = Friendly(
@@ -214,13 +216,13 @@ class MoveViewModel(
     /** [MoveUiState.available], read from the live sources: `state` trails them by a dispatch. */
     private fun allowed(): Boolean = canWrite && fleet.capabilities.value.moveSession
 
-    private suspend fun guarded(block: suspend () -> Unit) {
+    private suspend fun guarded(moving: Boolean = false, block: suspend () -> Unit) {
         try {
             block()
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            if (!understood(t)) local.update { it.copy(error = friendly(t)) }
+            if (!understood(t, moving)) local.update { it.copy(error = friendly(t)) }
         }
     }
 }

@@ -172,16 +172,16 @@ data class SessionRow(
      * The form the session's agent is still writing (`ask { draft }`,
      * claude-fleet PR #779, migration 153), drawn in as skeleton fields until
      * its `ask { form }` opens [pendingForm]; see `model/FormDraft.kt`. Null
-     * when none, and from an older hub. The hub's `view=phone` listing leaves
-     * it out; every `session:updated` frame carries it, and each draft write
-     * sends one.
+     * when none, and from an older hub. In the hub's `view=phone` listing
+     * (`PHONE_SESSION_FIELDS`); every `session:updated` frame carries it too,
+     * and each draft write sends one.
      */
     @SerialName("form_draft") val formDraft: FormDraft? = null,
     /**
      * What the hub's PR probe last read about the session's PR (migration
      * 082, `pr_evidence`): Details' "15/15 checks" (gap plan G5.5). Null
-     * without a PR, from an older `gh`, and from the `view=phone` listing,
-     * which leaves it out; every `session:updated` frame carries it.
+     * without a PR and from an older `gh`. In the `view=phone` listing; every
+     * `session:updated` frame carries it too (review 12-08 w55-4).
      */
     @SerialName("pr_evidence") val prEvidence: PrEvidence? = null,
 ) {

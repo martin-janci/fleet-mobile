@@ -459,6 +459,10 @@ class SessionsViewModel(
             fleet.status.collect { status ->
                 val live = status is ConnectionStatus.Connected
                 if (live || wasLive) local.update { it.copy(liveAt = clock()) }
+                // Connected is published only after the `ready` re-list
+                // worked: an earlier pull's "Cannot reach the hub" is no
+                // longer true (review 12-08 w34-2).
+                if (live && !wasLive) local.update { if (it.refreshing) it else it.copy(error = null) }
                 wasLive = live
             }
         }

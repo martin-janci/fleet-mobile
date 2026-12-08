@@ -392,6 +392,30 @@ class NewSessionStartTest {
         assertEquals(listOf(work.started.id to "Keep the public API as it is.\n\n" + planFirstBrief("1970-01-01")), actions.messages)
     }
 
+    @Test
+    fun a_hub_that_takes_plan_first_puts_it_under_the_tickets_brief() = runTest {
+        // Review 12-08 w54-1: one first prompt (brief + paragraph) from the
+        // hub; the typed words follow on their own.
+        val caps = MAIN_HUB.copy(params = MAIN_HUB.params + (HubCapabilities.WORK_LINK to MAIN_HUB.params[HubCapabilities.WORK_LINK]!! + "plan_first"))
+        val actions = StartActions()
+        val work = FakeWorkActions().apply {
+            previewAnswer = StartPreview(key = "FLEET-151", plan = StartPlan(projectId = 3, hostAlias = "pine", branch = "fleet-151-orbit-redesign"))
+        }
+        val vm = NewSessionViewModel(
+            StartFleet(caps), actions, backgroundScope, canWrite = true, initialHost = "pine", onCreated = {},
+            ticketKey = "FLEET-151", workActions = work, now = { 1_000L }, utcOffset = { 0 },
+        )
+        runCurrent()
+        vm.onFirstMessageChange("Keep the public API as it is.")
+        vm.onPlanFirstChange(true)
+        runCurrent()
+        vm.create()
+        runCurrent()
+
+        assertEquals(listOf("start FLEET-151 pine - plan_first=" + planFirstBrief("1970-01-01").lines().first()), work.calls)
+        assertEquals(listOf(work.started.id to "Keep the public API as it is."), actions.messages)
+    }
+
     // ---- the Account row ----
 
     @Test
