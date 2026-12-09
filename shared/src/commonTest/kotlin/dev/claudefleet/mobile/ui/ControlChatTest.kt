@@ -83,6 +83,12 @@ private class FakeControl(var status: OperatorStatus) : ControlActions, AgentAct
         wakeTimesOut?.let { throw it }
         return SessionRow(id = 77)
     }
+    val restarts = mutableListOf<Long>()
+    var restartFails: Throwable? = null
+    override suspend fun restart(sessionId: Long) {
+        restarts += sessionId
+        restartFails?.let { throw it }
+    }
 }
 
 class ControlChatTest {
@@ -130,6 +136,47 @@ class ControlChatTest {
         assertEquals(5L, vm.state.value.sessionId)
         assertTrue(vm.state.value.known)
         assertEquals(0, fake.wakes)
+    }
+
+    /** Martin, 2026-12-09: a way to restart Control by hand, for one that looks ready but is stuck. */
+    @Test
+    fun restart_restarts_controls_own_session_and_reads_its_state_again() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5), host = "pine"))
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach()
+        runCurrent()
+        assertTrue(vm.state.value.canRestart)
+        val reads = fake.statusReads
+
+        vm.restart()?.join(); runCurrent()
+
+        assertEquals(listOf(5L), fake.restarts)
+        assertTrue(fake.statusReads > reads)
+        assertFalse(vm.state.value.restarting)
+        assertNull(vm.state.value.error)
+        assertEquals(5L, vm.state.value.sessionId)
+        vm.detach()
+    }
+
+    @Test
+    fun restart_is_not_offered_without_a_session_and_says_a_failure() = runTest {
+        val idle = FakeControl(OperatorStatus(ready = false, blocked = "absent"))
+        val none = ControlViewModel(ControlFleet(CONTROL_TOOLS), idle, idle, backgroundScope, canWrite = true, pollMs = 100)
+        none.attach(); runCurrent()
+        assertFalse(none.state.value.canRestart)
+        assertNull(none.restart())
+        assertTrue(idle.restarts.isEmpty())
+        none.detach()
+
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        fake.restartFails = HubError.Tool("E_SSH", "host did not answer")
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+        vm.restart()?.join(); runCurrent()
+        assertEquals(listOf(5L), fake.restarts)
+        assertTrue(vm.state.value.error != null)
+        assertFalse(vm.state.value.restarting)
+        vm.detach()
     }
 
     @Test

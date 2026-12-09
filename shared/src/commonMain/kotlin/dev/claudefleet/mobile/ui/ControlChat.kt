@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +59,8 @@ import dev.claudefleet.mobile.ui.components.ErrorBanner
 import dev.claudefleet.mobile.ui.components.ScreenHeader
 import dev.claudefleet.mobile.ui.components.isWebUrl
 import dev.claudefleet.mobile.ui.kit.Atom
+import dev.claudefleet.mobile.ui.kit.BottomSheet
+import dev.claudefleet.mobile.ui.kit.SheetAction
 import dev.claudefleet.mobile.ui.theme.Fleet
 import dev.claudefleet.mobile.ui.theme.OrbitTokens
 import kotlinx.coroutines.CancellationException
@@ -125,7 +128,12 @@ data class ControlUiState(
     val statusFailed: Boolean = false,
     /** A Retry ([ControlViewModel.refresh]) is reading Control's state again. */
     val refreshing: Boolean = false,
+    /** A Restart ([ControlViewModel.restart]) is in flight. */
+    val restarting: Boolean = false,
 ) {
+    /** Restart may be offered: Control has a session and the hub is up (Martin, 2026-12-09). */
+    val canRestart: Boolean get() = available && connected && sessionId != null && !restarting && !waking
+
     /** Waking may help: nothing runs, or what ran is gone or lost its tools. */
     val canWake: Boolean get() = available && connected && !statusFailed && sessionId == null &&
         (blocked == null || blocked in WAKEABLE || movable)
@@ -206,6 +214,7 @@ class ControlViewModel(
         /** Confirms put away on this phone ([hide]); the hub still has them, and the desktop still answers them. */
         val hidden: Set<String> = emptySet(),
         val refreshing: Boolean = false,
+        val restarting: Boolean = false,
     )
 
     private val local = MutableStateFlow(Local())
@@ -245,6 +254,7 @@ class ControlViewModel(
             connected = status is ConnectionStatus.Connected,
             statusFailed = l.statusFailed,
             refreshing = l.refreshing,
+            restarting = l.restarting,
         )
     }
 
@@ -368,6 +378,34 @@ class ControlViewModel(
                 // It did land: no failure banner over a running Control (review w17-6).
                 if (local.value.status?.ready == true) local.update { it.copy(error = null) }
             }
+        }
+    }
+
+    /**
+     * Restart Control's session by hand (Martin, 2026-12-09): for a Control
+     * that still looks ready but is stuck. Only on a confirmed tap. The hub
+     * keeps the row and resumes the conversation, so the tab stays on it.
+     */
+    fun restart(): Job? {
+        val id = state.value.sessionId
+        if (id == null || !state.value.canRestart) return null
+        local.update { it.copy(restarting = true, error = null) }
+        return scope.launch {
+            try {
+                actions.restart(id)
+                local.update { it.copy(restarting = false) }
+            } catch (e: CancellationException) {
+                local.update { it.copy(restarting = false) }
+                throw e
+            } catch (t: Throwable) {
+                val words = if (mayHaveRun(t)) {
+                    Friendly("Control may still be restarting", "Wait a moment; this screen updates when it is back. Restart again only if it doesn't.", isError = true, details = explain(t))
+                } else {
+                    friendly(t)
+                }
+                local.update { it.copy(restarting = false, error = words) }
+            }
+            readStatus()
         }
     }
 
@@ -506,6 +544,33 @@ const val CONFIRM_BODY_TAG = "control.confirm.body."
 const val CONFIRM_DETAILS_TAG = "control.confirm.details."
 const val CONTROL_RETRY_TAG = "control.retry"
 const val CONTROL_FORM_CLOSE_TAG = "control.form.close."
+
+const val CONTROL_RESTART_TAG = "control.restart"
+
+/**
+ * Restart in Control's header (Martin, 2026-12-09): restarts Control's own
+ * session after one confirm, for a Control that looks ready but is stuck.
+ * The conversation continues: the hub keeps the row and resumes it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ControlRestartAction(state: ControlUiState, onRestart: () -> Unit) {
+    if (!state.canRestart && !state.restarting) return
+    var asking by remember { mutableStateOf(false) }
+    TextButton(
+        onClick = { asking = true },
+        enabled = state.canRestart,
+        modifier = Modifier.testTag(CONTROL_RESTART_TAG),
+    ) { Text(if (state.restarting) "Restarting…" else "Restart") }
+    if (asking) {
+        BottomSheet(
+            title = "Restart Control?",
+            meta = "Restarts Control's session${state.host?.let { " on $it" }.orEmpty()}. Use it when Control is stuck or not answering. Its conversation continues.",
+            onDismiss = { asking = false },
+            primary = SheetAction("Restart", onClick = { asking = false; onRestart() }),
+        ) {}
+    }
+}
 
 /** The header of the Control tab: "Control · N need you", and its views below. */
 @Composable
