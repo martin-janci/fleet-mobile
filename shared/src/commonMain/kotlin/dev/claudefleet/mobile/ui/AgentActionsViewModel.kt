@@ -192,6 +192,7 @@ class AgentActionsViewModel(
         return scope.launch {
             var done = 0
             var gone = 0
+            val goneSaid = mutableSetOf<String>()
             var failure: String? = null
             for (id in ids) {
                 try {
@@ -201,8 +202,10 @@ class AgentActionsViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
-                    if (answeredElsewhere(t)) {
+                    val settled = settledAlready(t)
+                    if (settled != null) {
                         gone += 1
+                        goneSaid += settled
                         local.update { l -> l.copy(pending = l.pending.filterNot { it.id == id }) }
                     } else if (failure == null) {
                         failure = friendly(t).line()
@@ -210,11 +213,11 @@ class AgentActionsViewModel(
                 }
             }
             val said = when {
-                done == 0 && gone > 0 && failure == null -> ALREADY_ANSWERED
+                done == 0 && gone > 0 && failure == null -> goneSaid.singleOrNull() ?: ALREADY_SETTLED
                 done == 0 -> failure ?: "Nothing changed."
                 approve -> "Approved $done: ${runsWhen(paused, done)}"
                 else -> "Rejected $done."
-            } + if (done > 0 && gone > 0) " $gone already answered on another device." else ""
+            } + if (done > 0 && gone > 0) " $gone already answered or expired." else ""
             val notice = if (done > 0 && failure != null) "$said Some failed: $failure" else said
             // The notice stays under what is left of the group: the first item
             // still pending, else (all went) the first, which no row shows.
@@ -248,11 +251,12 @@ class AgentActionsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                // Answered on another device: the card goes, and says so (review w52-1).
-                if (answeredElsewhere(t)) {
+                // No longer waiting: the card goes, and says why (reviews w52-1, w98-4).
+                val settled = settledAlready(t)
+                if (settled != null) {
                     local.update { l -> l.copy(pending = l.pending.filterNot { it.id == a.id }) }
                     went = true
-                    ALREADY_ANSWERED
+                    settled
                 } else {
                     friendly(t).line()
                 }
@@ -270,8 +274,26 @@ class AgentActionsViewModel(
         local.update { it.copy(lastNotice = null) }
     }
 
-    private fun answeredElsewhere(t: Throwable): Boolean =
-        t is HubError.Tool && (t.code == "E_INVALID_STATE" || t.code == "E_NOTFOUND")
+    /**
+     * What to say when [t] is the hub refusing an action that no longer waits,
+     * else null. `decide` answers "action N is already <state>" for every state
+     * but pending: an expired action ran nothing and nobody answered it, and an
+     * approved one may be this phone's own answer that was lost on the way
+     * back, so no device is named (review w98-4).
+     */
+    private fun settledAlready(t: Throwable): String? {
+        if (t !is HubError.Tool) return null
+        return when (t.code) {
+            "E_NOTFOUND" -> "It is gone."
+            "E_INVALID_STATE" -> when (ALREADY_STATE.find(t.message)?.groupValues?.get(1)) {
+                "expired" -> "This action expired; nothing ran."
+                "approved" -> "Already approved."
+                "rejected" -> "Already rejected."
+                else -> "Already answered."
+            }
+            else -> null
+        }
+    }
 
     private fun runsWhen(paused: Boolean, n: Int): String = when {
         // `execute_approved` runs nothing while automation is paused (review w52-4).
@@ -282,6 +304,8 @@ class AgentActionsViewModel(
 
     companion object {
         const val TOOL = "agents"
-        const val ALREADY_ANSWERED = "Already answered on another device."
+        /** A batch whose actions had left in different ways (review w98-4). */
+        const val ALREADY_SETTLED = "Already answered or expired."
+        private val ALREADY_STATE = Regex("is already (\\w+)")
     }
 }

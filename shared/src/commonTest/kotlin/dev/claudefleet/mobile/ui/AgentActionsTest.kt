@@ -379,12 +379,32 @@ class AgentActionsTest {
         vm.approve(action(7))
         runCurrent()
         assertEquals(listOf(8L), vm.state.value.pending.map { it.id })
-        assertEquals("Already answered on another device.", vm.state.value.lastNotice)
+        // No device is named: it may be this phone's own answer, lost on the way back (review w98-4).
+        assertEquals("Already approved.", vm.state.value.lastNotice)
         assertNull(vm.state.value.notices[7L])
         agents.refuse = null
         vm.approve(action(8), paused = true)
         runCurrent()
         assertEquals("Approved: it runs when automation resumes (Pause all is on).", vm.state.value.lastNotice)
+    }
+
+    /** Review w98-4: an action the hub expired leaves saying nothing ran, not that someone answered it. */
+    @Test
+    fun an_expired_action_leaves_saying_nothing_ran() = runTest {
+        val agents = FakeAgents(pending = listOf(action(7), action(8)))
+        val vm = AgentActionsViewModel(AgentsFleet(withAgents), agents, backgroundScope, canWrite = true)
+        runCurrent()
+        vm.refresh()
+        runCurrent()
+        agents.refuse = HubError.Tool("E_INVALID_STATE", "action 7 is already expired")
+        vm.approve(action(7))
+        runCurrent()
+        assertEquals(listOf(8L), vm.state.value.pending.map { it.id })
+        assertEquals("This action expired; nothing ran.", vm.state.value.lastNotice)
+        agents.refuse = HubError.Tool("E_NOTFOUND", "no action 8")
+        vm.reject(action(8))
+        runCurrent()
+        assertEquals("It is gone.", vm.state.value.lastNotice)
     }
 
     @Test
