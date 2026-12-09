@@ -339,6 +339,7 @@ private class FakeActions : SessionActions {
     var headroom = Headroom()
     val headroomAsked = mutableListOf<Pair<String, String?>>()
     val headroomProjects = mutableListOf<Long?>()
+    val headroomModels = mutableListOf<String?>()
     val restartedUnder = mutableListOf<String>()
     val restartedOverLimit = mutableListOf<String>()
 
@@ -403,9 +404,14 @@ private class FakeActions : SessionActions {
     override suspend fun accountHeadroom(hostAlias: String, profile: String?): Headroom =
         accountHeadroomIn(hostAlias, profile, null)
 
-    override suspend fun accountHeadroomIn(hostAlias: String, profile: String?, projectId: Long?): Headroom {
+    override suspend fun accountHeadroomIn(hostAlias: String, profile: String?, projectId: Long?): Headroom =
+        accountHeadroomFor(hostAlias, profile, projectId, null)
+
+    /** The widest overload, so a call that drops the model or the project is seen (review w71-1). */
+    override suspend fun accountHeadroomFor(hostAlias: String, profile: String?, projectId: Long?, model: String?): Headroom {
         headroomAsked += hostAlias to profile
         headroomProjects += projectId
+        headroomModels += model
         return headroom
     }
 
@@ -5295,13 +5301,17 @@ class SessionViewModelTest {
                 logins = listOf(HostLogin("work", "acc-a", 100.0), HostLogin("spare", "acc-b", 10.0), HostLogin("team", "acc-c", 60.0)),
             )
         }
-        val fleet = switchFleet().apply { accountBlocks.value = listOf(AccountRow("acc-b", forbiddenProjectIds = listOf(1))).associate { it.uuid to it.blocks() } }
+        val fleet = switchFleet().apply {
+            accountBlocks.value = listOf(AccountRow("acc-b", forbiddenProjectIds = listOf(1))).associate { it.uuid to it.blocks() }
+            sessions.value = sessions.value.map { it.copy(launchModel = "opus") }
+        }
         val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
         runCurrent()
         vm.proposeSwitch().join()
         runCurrent()
         assertEquals(HostLogin("team", "acc-c", 60.0), vm.state.value.switchTarget)
         assertEquals(listOf<Long?>(1), actions.headroomProjects, "the hub is told the project too")
+        assertEquals(listOf<String?>("opus"), actions.headroomModels, "and the session's model (review w71-1)")
     }
 
     @Test
