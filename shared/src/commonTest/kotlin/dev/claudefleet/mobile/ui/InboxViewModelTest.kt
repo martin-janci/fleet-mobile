@@ -119,7 +119,7 @@ class InboxViewModelTest {
         val hub = FakeInbox(refuse = HubError.Tool("E_SSH_TIMEOUT", "timed out"))
         val vm = InboxViewModel(hub, this, canWrite = true)
         vm.retry(failed()); runCurrent()
-        assertEquals(friendlyWrite(HubError.Tool("E_SSH_TIMEOUT", "timed out")).body, vm.state.value.notices[1L])
+        assertEquals(friendlyWrite(HubError.Tool("E_SSH_TIMEOUT", "timed out")).line(), vm.state.value.notices[1L])
         hub.refuse = null
         vm.retry(failed()); runCurrent()
         assertEquals(2, hub.retryIds.size)
@@ -127,6 +127,20 @@ class InboxViewModelTest {
         assertEquals("Sent the last prompt again.", vm.state.value.notices[1L])
         vm.retry(failed()); runCurrent()
         assertTrue(hub.retryIds[2] != hub.retryIds[1], "answered: the next Retry is a new send")
+    }
+
+    /** Review w89-3: a hub the phone refused as too new gets no Retry from the Inbox. */
+    @Test
+    fun a_refused_hub_gets_no_retry_from_the_inbox() = runTest {
+        val hub = FakeInbox()
+        var refused = true
+        val vm = InboxViewModel(hub, this, canWrite = true, refused = { refused })
+        assertNull(vm.retry(failed()))
+        runCurrent()
+        assertTrue(hub.calls.isEmpty())
+        refused = false
+        vm.retry(failed()); runCurrent()
+        assertEquals(listOf("retry 1 run the tests"), hub.calls)
     }
 
     /**
@@ -251,7 +265,8 @@ class InboxViewModelTest {
         val hub = FakeInbox(refuse = HubError.Tool("E_INVALID_STATE", "the session is gone"))
         val vm = InboxViewModel(hub, this, canWrite = true)
         vm.retry(failed()); runCurrent()
-        assertEquals("the session is gone", vm.state.value.notices[1L])
+        // Both halves of the words (review w34-5).
+        assertEquals("The hub refused that. the session is gone", vm.state.value.notices[1L])
     }
 
     @Test
@@ -325,7 +340,7 @@ class InboxViewModelTest {
         assertEquals("answer its question", missionAskWords(MissionWait("question")))
         assertEquals("confirm 3 commands", missionAskWords(MissionWait("confirm", openCards = 3)))
         assertEquals("confirm 1 command", missionAskWords(MissionWait("confirm", openCards = 1)))
-        assertEquals("6 need you · 0 running", inboxSubtitle(3 + missionWaits(missions).size, 0))
+        assertEquals("6 need you · 0 working", inboxSubtitle(3 + missionWaits(missions).size, 0))
     }
 
     /**

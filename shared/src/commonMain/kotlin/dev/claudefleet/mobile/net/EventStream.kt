@@ -115,7 +115,10 @@ internal data class SseFrame(
  * lines rejoin with newlines, and a frame carrying no data at all is not
  * dispatched.
  */
-internal class SseFrameReader {
+internal class SseFrameReader(
+    /** The largest frame, in chars: the live stream's [MAX_SSE_FRAME_CHARS] unless said otherwise. */
+    private val maxFrameChars: Int = MAX_SSE_FRAME_CHARS,
+) {
     private var event: String? = null
     private var id: String? = null
     private val data = StringBuilder()
@@ -125,7 +128,7 @@ internal class SseFrameReader {
      * The frame [line] completed, or null if it did not complete one.
      *
      * @throws HubError.TooLarge if this line would take the frame past
-     *   [MAX_SSE_FRAME_CHARS]. The buffer is cleared first, so the reader is
+     *   [maxFrameChars]. The buffer is cleared first, so the reader is
      *   usable again and the refused frame cannot bleed into the next one.
      */
     fun accept(line: String): SseFrame? {
@@ -150,9 +153,9 @@ internal class SseFrameReader {
                 // oversized string, so a check that runs once it is already in
                 // the buffer would be a report rather than a limit.
                 val joined = if (hasData) 1 else 0
-                if (data.length + joined + value.length > MAX_SSE_FRAME_CHARS) {
+                if (data.length + joined + value.length > maxFrameChars) {
                     reset()
-                    throw HubError.TooLarge(SSE_FRAME, MAX_SSE_FRAME_CHARS)
+                    throw HubError.TooLarge(SSE_FRAME, maxFrameChars)
                 }
                 if (hasData) data.append('\n')
                 data.append(value)
@@ -321,9 +324,14 @@ private fun JsonObject?.text(key: String): String? =
  * framing so there is one implementation of it. The difference is the tail: a
  * response body that ends without its terminating blank line still carries a
  * whole frame, where the same thing on a live stream means a cut connection.
+ *
+ * The frame cap is the body's own: [raw] was already read within
+ * [MAX_RESPONSE_BYTES], and rmcp sends a whole tool result as one `data:`
+ * line, so the live stream's 512 Ki cap refused a device screenshot the
+ * response ceiling allows (review 12-08 w67-1).
  */
 internal fun sseFrames(raw: String): List<SseFrame> {
-    val reader = SseFrameReader()
+    val reader = SseFrameReader(maxFrameChars = maxOf(MAX_SSE_FRAME_CHARS, MAX_RESPONSE_BYTES))
     val frames = raw.lineSequence().mapNotNull(reader::accept).toMutableList()
     reader.flush()?.let(frames::add)
     return frames

@@ -6,7 +6,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -104,6 +106,18 @@ class QuickReplyChipsTest {
     }
 
     @Test
+    fun a_screen_reader_double_tap_sends_the_chip() {
+        // Review 12-08 w43-1: TalkBack runs the node's OnClick, not a touch;
+        // the chip's own click used to be empty.
+        screen()
+
+        compose.onNodeWithText("Go on").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+
+        assertEquals(listOf("go on"), sent)
+    }
+
+    @Test
     fun a_chip_caption_is_drawn_with_a_width() {
         // A weighted caption inside the LazyRow's unbounded width measured at
         // zero: the node existed and took taps, but every chip was an empty box.
@@ -165,5 +179,16 @@ class QuickReplyChipsTest {
 
         assertEquals(listOf("run the tests"), filled)
         assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun a_fill_chip_adds_to_what_is_typed() {
+        // Review 12-08 w51-6: it used to replace the half-written draft.
+        screen(draft = "Fix the login.", chips = listOf(QuickReply(label = "Tests", text = "run the tests", autoSend = false)))
+
+        compose.onNodeWithText("Tests").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("Fix the login.\nrun the tests"), filled)
     }
 }

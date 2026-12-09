@@ -47,6 +47,8 @@ data class SessionDetailsUiState(
      * row has no `branch` key today). Null when neither is known.
      */
     val branch: String? = null,
+    /** Account uuid → label, for an automatic switch's line (review w83-5). */
+    val accountNames: Map<String, String> = emptyMap(),
 ) {
     val shownEvents: List<SessionEvent> get() = filterEvents(events, filter)
 }
@@ -81,7 +83,7 @@ internal class SessionDetailsViewModel(
     private val local = MutableStateFlow(Local())
 
     val state: StateFlow<SessionDetailsUiState> =
-        combine(local, fleet.sessions, fleet.capabilities) { l, rows, caps ->
+        combine(local, fleet.sessions, fleet.capabilities, fleet.accountNames) { l, rows, caps, names ->
             val session = rows.firstOrNull { it.id == sessionId }
             SessionDetailsUiState(
                 open = l.open,
@@ -99,6 +101,7 @@ internal class SessionDetailsViewModel(
                 error = l.error,
                 nowSeconds = clock(),
                 branch = session?.branch?.takeIf { it.isNotBlank() } ?: l.worktreeBranch,
+                accountNames = names,
             )
         }.stateIn(scope, SharingStarted.Eagerly, SessionDetailsUiState())
 

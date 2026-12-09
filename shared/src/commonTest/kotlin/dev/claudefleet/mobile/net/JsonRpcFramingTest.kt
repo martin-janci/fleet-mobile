@@ -93,4 +93,18 @@ class JsonRpcFramingTest {
         assertEquals(listOf("message", "other"), frames.map { it.event })
         assertEquals(listOf("""{"a":1}""", """{"a":2}"""), frames.map { it.data })
     }
+
+    /**
+     * Review 12-08 w67-1: a whole tool result is one `data:` line, and a device
+     * screenshot is megabytes of base64. The body is bounded by the response
+     * ceiling, not by the live stream's 512 Ki frame cap.
+     */
+    @Test
+    fun a_framed_reply_larger_than_a_live_frame_is_still_read() {
+        val big = "A".repeat(2 * 1024 * 1024)
+        val frames = sseFrames(frame("message", big))
+
+        assertEquals(big.length, frames.single().data.length)
+        assertFailsWith<HubError.TooLarge> { SseFrameReader().accept("data: $big") }
+    }
 }

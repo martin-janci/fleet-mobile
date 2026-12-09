@@ -299,6 +299,23 @@ class MissionsTest {
         assertEquals(listOf("missions", "mission 1"), actions.calls)
     }
 
+    /** Review w53-1: a reconnect re-reads the list its readers hold, with the sheet closed too, quietly. */
+    @Test
+    fun a_reconnect_rereads_the_list_with_the_sheet_closed() = runTest {
+        val actions = FakeMissionActions()
+        val fleet = MissionsFleet(loop)
+        val vm = MissionsViewModel(fleet, actions, backgroundScope, canWrite = true)
+        runCurrent()
+        vm.refresh().join()
+        runCurrent()
+        actions.calls.clear()
+        fleet.status.value = ConnectionStatus.Offline("dropped")
+        runCurrent()
+        fleet.status.value = ConnectionStatus.Connected("0.9.3")
+        runCurrent()
+        assertEquals(listOf("missions"), actions.calls)
+    }
+
     /** Review w24: nothing read yet is nothing to re-read, and a press in flight reads after itself. */
     @Test
     fun a_work_change_before_open_or_during_a_press_reads_nothing() = runTest {

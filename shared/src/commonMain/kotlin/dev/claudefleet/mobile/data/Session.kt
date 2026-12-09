@@ -113,6 +113,13 @@ class AppSession(
     private val prefs: Prefs? = null,
     /** How long [moveHub] waits for the new address's `ready` frame. */
     private val readyTimeout: Duration = 10.seconds,
+    /**
+     * Run once [forget] or [revoke] dropped the credential: the container
+     * clears what was typed under it (prompt history, drafts, note drafts),
+     * so the next pairing with the same hub, maybe by someone else, does not
+     * get them (review 12-08 w11-3).
+     */
+    private val onUnpaired: () -> Unit = {},
 ) : AuthActions {
     private val _state = MutableStateFlow<AuthState>(AuthState.Unknown)
     override val state: StateFlow<AuthState> = _state.asStateFlow()
@@ -330,6 +337,7 @@ class AppSession(
         _lastHub = hub
         _unpairReason.value = FORGOTTEN_CREDENTIAL_REASON
         _state.value = AuthState.Unpaired
+        onUnpaired()
     }
 
     /**
@@ -356,6 +364,7 @@ class AppSession(
         _lastHub = hub
         _unpairReason.value = REVOKED_CREDENTIAL_REASON
         _state.value = AuthState.Unpaired
+        onUnpaired()
     }
 
     /**

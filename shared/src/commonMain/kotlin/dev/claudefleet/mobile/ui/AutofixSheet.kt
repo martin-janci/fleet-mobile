@@ -49,6 +49,11 @@ data class AutofixHandlers(
     val onApply: (AutofixFinding) -> Unit = {},
     val onLater: (AutofixFinding) -> Unit = {},
     val onDismissError: () -> Unit = {},
+    /**
+     * The login a sign-in finding names: the subject session's own profile when
+     * it is listed, else the host's login; null when none (review w87-2).
+     */
+    val loginFor: (AutofixFinding) -> dev.claudefleet.mobile.model.LoginTarget? = { null },
 )
 
 /**
@@ -81,12 +86,12 @@ fun AutofixSheet(state: AutofixUiState, nowSeconds: Long, handlers: AutofixHandl
                 Text(noOpenProblemsLine(state), color = o.fgMuted, fontSize = 14.sp)
             }
             state.problems.forEachIndexed { i, f ->
-                FindingRow(f, nowSeconds, state, onFix = { confirm = f }, onLater = { handlers.onLater(f) })
+                FindingRow(f, nowSeconds, state, onFix = { confirm = f }, onLater = { handlers.onLater(f) }, login = handlers.loginFor(f))
                 if (i < state.problems.lastIndex) HorizontalDivider(color = o.border)
             }
             if (state.hidden.isNotEmpty()) {
                 Fold("Hidden until later", state.hidden.size) {
-                    for (f in state.hidden) FindingRow(f, nowSeconds, state, onFix = { confirm = f }, onLater = {})
+                    for (f in state.hidden) FindingRow(f, nowSeconds, state, onFix = { confirm = f }, onLater = {}, login = handlers.loginFor(f))
                 }
             }
             if (state.fixed.isNotEmpty()) {
@@ -135,7 +140,14 @@ private fun Fold(label: String, count: Int, content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FindingRow(f: AutofixFinding, nowSeconds: Long, state: AutofixUiState, onFix: () -> Unit, onLater: () -> Unit) {
+private fun FindingRow(
+    f: AutofixFinding,
+    nowSeconds: Long,
+    state: AutofixUiState,
+    onFix: () -> Unit,
+    onLater: () -> Unit,
+    login: dev.claudefleet.mobile.model.LoginTarget? = null,
+) {
     val o = Fleet.colors
     var details by rememberSaveable(f.id) { mutableStateOf(false) }
     val blocking = f.severity == "blocking"
@@ -167,7 +179,13 @@ private fun FindingRow(f: AutofixFinding, nowSeconds: Long, state: AutofixUiStat
         // A sign-in finding has no Fix button: what to do is shown up front,
         // not behind Details (review w09-8).
         if (f.fix == null && f.action?.action == "login" && f.action.host != null) {
-            Text("Log in on ${f.action.host} from the desktop: fleet cannot do it for you.", color = o.fg2, fontSize = 13.sp)
+            // On the phone that can sign it in, a button; else where it can be done (review w87-2).
+            val signIn = login?.let { signInFor(it) }
+            if (signIn != null) {
+                TextButton(onClick = signIn) { Text("Sign in on ${f.action.host}…", color = o.accent) }
+            } else {
+                Text(signInElsewhereLine(f.action.host), color = o.fg2, fontSize = 13.sp)
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val enabled = state.busy == null

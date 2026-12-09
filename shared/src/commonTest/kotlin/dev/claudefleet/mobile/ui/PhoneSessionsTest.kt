@@ -128,8 +128,8 @@ class PhoneSessionsTest {
             row(2, status = "blocked", attention = Attention("waiting", since = 400), last = 410),
         )
         assertEquals(listOf(1L, 2L), inboxRows(rows).map { it.id })
-        assertEquals("1 needs you · 0 running", inboxSubtitle(1, 0))
-        assertEquals("4 need you · 6 running", inboxSubtitle(4, 6))
+        assertEquals("1 needs you · 0 working", inboxSubtitle(1, 0))
+        assertEquals("4 need you · 6 working", inboxSubtitle(4, 6))
     }
 
     /**
@@ -145,7 +145,7 @@ class PhoneSessionsTest {
         assertEquals(listOf(4L), inboxRows(rows).map { it.id })
         assertEquals(listOf(3L), proposedRows(rows).map { it.id })
         assertEquals(StatusWord.IDLE, phoneWord(proposed), "shown in its own tone, not as Needs you")
-        assertEquals("1 needs you · 0 running · +1 proposed", inboxSubtitle(1, 0, proposed = 1))
+        assertEquals("1 needs you · 0 working · +1 proposed", inboxSubtitle(1, 0, proposed = 1))
     }
 
     /**
@@ -160,8 +160,8 @@ class PhoneSessionsTest {
         val rows = lost + waiting
         assertEquals(listOf(7L), inboxRows(rows).map { it.id })
         assertEquals((1L..6L).toList(), pausedRows(rows).map { it.id })
-        assertEquals("1 needs you · 0 running · 6 paused", inboxSubtitle(1, 0, paused = pausedRows(rows).size))
-        assertEquals("0 need you · 0 running", inboxSubtitle(0, 0, paused = 0))
+        assertEquals("1 needs you · 0 working · 6 paused", inboxSubtitle(1, 0, paused = pausedRows(rows).size))
+        assertEquals("0 need you · 0 working", inboxSubtitle(0, 0, paused = 0))
     }
 
     /**

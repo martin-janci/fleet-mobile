@@ -150,6 +150,12 @@ sealed class HubError(message: String, cause: Throwable? = null) : Exception(mes
         /** Whether the failure came before the request left the phone ([failedBeforeSending]). */
         val neverSent: Boolean = failedBeforeSending(cause)
 
+        /**
+         * The hub answered, and this build could not decode it: not a network
+         * failure, so it is not said as one (review 12-08 w34-6).
+         */
+        val unreadable: Boolean = generateSequence(cause) { it.cause }.any { it is SerializationException }
+
         override fun toString(): String = "HubError.Transport(kind=$kind)"
     }
 }

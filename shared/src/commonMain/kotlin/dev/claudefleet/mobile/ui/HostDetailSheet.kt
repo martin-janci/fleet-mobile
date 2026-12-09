@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.claudefleet.mobile.model.HostCheck
 import dev.claudefleet.mobile.model.isNeverChecked
+import dev.claudefleet.mobile.model.probeErrorLine
 import dev.claudefleet.mobile.model.LostCandidate
 import dev.claudefleet.mobile.model.lines
 import dev.claudefleet.mobile.model.RestorePlanEntry
@@ -107,6 +108,10 @@ fun HostDetailSheet(state: HostDetailUiState, handlers: HostDetailHandlers, nowS
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // Why it is unreachable, in ssh's own words (review 12-08 w33-3).
+                    host?.let(::probeErrorLine)?.let { why ->
+                        Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                     Text(
                         listOfNotNull(host?.claudeVersion?.let { "claude $it" }, host?.tmuxVersion?.let { "tmux $it" })
                             .joinToString(" · ").ifEmpty { "not probed yet" },

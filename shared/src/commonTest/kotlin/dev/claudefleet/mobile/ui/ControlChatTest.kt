@@ -495,7 +495,7 @@ class ControlChatTest {
     @Test
     fun each_blocked_state_says_what_to_do() {
         assertTrue("Wake" in controlBlockedLine(null, null))
-        assertTrue("Settings › Devices" in controlBlockedLine("token_revoked", null))
+        assertTrue("Control panel" in controlBlockedLine("token_revoked", null))
         assertTrue("(pine)" in controlBlockedLine("host_down", "pine"))
         assertTrue("comes back when the host does" in controlBlockedLine("host_down", "pine"))
         assertTrue("Move it to oak" in controlBlockedLine("host_down", "pine", "oak"))

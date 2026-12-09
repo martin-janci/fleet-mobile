@@ -55,6 +55,13 @@ data class HostRow(
     @SerialName("mem_low") val memLow: Boolean = false,
     @SerialName("cpu_saturated") val cpuSaturated: Boolean = false,
     /**
+     * Why the last probe failed, as the hub stored it (`list_hosts` and the
+     * `host:*` rows), and its error code. Null when the probe answered or
+     * from an older hub (review 12-08 w33-3).
+     */
+    @SerialName("last_probe_error") val lastProbeError: String? = null,
+    @SerialName("last_probe_error_code") val lastProbeErrorCode: String? = null,
+    /**
      * The host's Claude logins fleet knows are signed out (claude-fleet
      * migration 197, `login_health`): the host's own (`profile` null) and its
      * login profiles. Empty from an older hub, and when every login is
@@ -136,3 +143,15 @@ val HostRow.isNeverChecked: Boolean
 /** Lost: the hub had it once and cannot reach it now. A host never checked is not offline. */
 val HostRow.isSignalLost: Boolean
     get() = !reachable && !isNeverChecked
+
+/**
+ * The reason line for an unreachable host: the last non-empty line of the
+ * probe's error, which is where ssh puts its own message (a changed host key
+ * opens with a banner of `@`), capped for one line. Null when reachable or
+ * nothing was stored (review 12-08 w33-3).
+ */
+fun probeErrorLine(host: HostRow): String? {
+    if (host.reachable) return null
+    val line = host.lastProbeError?.lines()?.map { it.trim() }?.lastOrNull { it.isNotEmpty() && it.any { c -> c != '@' } } ?: return null
+    return if (line.length > 160) line.take(159) + "…" else line
+}

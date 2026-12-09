@@ -317,6 +317,9 @@ class NeedsYouService : Service() {
      * the phone is unlocked.
      */
     private fun post(alert: NeedsYouAlert) {
+        // A quiet alert only redraws one that is up: `setOnlyAlertOnce` is silent
+        // only then, so one the person dismissed would ring as new (review w58-5).
+        if (alert.quiet && manager(this).activeNotifications.none { it.tag == TAG_SESSION && it.id == alertId(alert.sessionId) }) return
         val c = needsYouContent(alert)
         // Its own action: the request code alone is shared with the other
         // kinds' taps (a mission's, the update notice's), and extras do not
@@ -424,6 +427,8 @@ class NeedsYouService : Service() {
             }
             if (failing != null) {
                 val alerts = watch.look(failing)
+                // A run that stopped failing takes its notification down (reviews w58-4, w85-3).
+                for (id in watch.resolved) manager(this).cancel(TAG_ROUTINE, ROUTINE_BASE + (id % 100_000).toInt())
                 if (!AppVisibility.foreground && container.prefs.notifyAllows(ROUTINE_FAILED_REASON)) alerts.forEach(::postRoutine)
             }
             delay(if (failing != null) ROUTINE_POLL_MS else ROUTINE_RETRY_MS)

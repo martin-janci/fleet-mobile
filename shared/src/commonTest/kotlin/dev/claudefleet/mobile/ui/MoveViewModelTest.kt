@@ -63,6 +63,7 @@ private class Moves : MoveActions {
 
 private val MOVE = setOf(HubCapabilities.MOVE_SESSION)
 private class FakeSocketTimeoutException : RuntimeException("timed out")
+private class ConnectTimeoutException : RuntimeException("connect timed out")
 private val MOVE_PARAMS = mapOf(HubCapabilities.MOVE_SESSION to setOf("dry_run", "when"))
 
 class MoveViewModelTest {
@@ -135,6 +136,19 @@ class MoveViewModelTest {
         runCurrent()
         assertEquals("Still moving on the hub", vm.state.value.error?.title)
         assertTrue(HUB_MOVE_TIMEOUT_MS > 900_000L, "at or under the hub's own 900 s would give up on a move it still runs")
+    }
+
+    /** Review 12-08 w71-3: a connect timeout never left the phone, so nothing is "still moving". */
+    @Test
+    fun a_move_that_never_left_the_phone_is_not_still_moving() = runTest {
+        val moves = Moves()
+        moves.refuse = HubError.Transport(ConnectTimeoutException())
+        val vm = MoveViewModel(3, MoveFleet(MOVE), moves, backgroundScope, canWrite = true)
+        vm.open()
+        vm.selectTarget("oak").join()
+        vm.move {}.join()
+        runCurrent()
+        assertTrue(vm.state.value.error?.title != "Still moving on the hub", vm.state.value.error?.title)
     }
 
     @Test

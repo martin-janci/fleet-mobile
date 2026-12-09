@@ -269,6 +269,8 @@ import dev.claudefleet.mobile.ui.inboxRows
 import dev.claudefleet.mobile.ui.proposedRows
 import dev.claudefleet.mobile.ui.pausedRows
 import dev.claudefleet.mobile.ui.runningRows
+import dev.claudefleet.mobile.ui.answersHere
+import dev.claudefleet.mobile.ui.autofixLogin
 import dev.claudefleet.mobile.ui.doneTodayRows
 import dev.claudefleet.mobile.model.localMidnight
 import dev.claudefleet.mobile.data.NetworkSignal
@@ -471,6 +473,9 @@ import dev.claudefleet.mobile.notify.keepSeenWhileOpen
  */
 /** The prefs key an older version kept the Classic / New layout choice under. */
 internal const val LEGACY_LAYOUT_KEY = "ui.layout"
+
+/** The hub the per-hub stores record once the pairing is forgotten: none, so any real address differs. */
+internal const val NO_HUB = ""
 
 /** Clear [LEGACY_LAYOUT_KEY] when it still holds a choice; a no-op once it is empty. */
 internal fun forgetLayoutChoice(prefs: Prefs) {
@@ -703,7 +708,7 @@ class AppContainer(
     // way. See `withHubTimeouts()`.
     private val http: HttpClient = http.withHubTimeouts()
 
-    val session: AppSession = AppSession(secrets, http, prefs)
+    val session: AppSession = AppSession(secrets, http, prefs, onUnpaired = { forgetTyped() })
 
     /** The two calls a session screen may make, through the 401 rule. */
     val sessionActions: SessionActions = HubSessionActions(session)
@@ -828,6 +833,21 @@ class AppContainer(
 
     /** The escalation cards in Control's chat put off with Later, kept across restarts (Control review F18). */
     val escalationLater: EscalationLater = EscalationLater(prefs)
+
+    /**
+     * Forget this hub (or a revoked credential) also forgets what was typed
+     * under it: the stores are keyed on the hub's address alone, so the next
+     * pairing with the same hub got the last 20 prompts and the drafts (review
+     * 12-08 w11-3). Recorded as no hub, so the next `forHub` starts empty.
+     */
+    private fun forgetTyped() {
+        drafts.forHub(NO_HUB)
+        noteDrafts.forHub(NO_HUB)
+        planSettled.forHub(NO_HUB)
+        taskCommentDrafts.forHub(NO_HUB)
+        quickReplies.forHub(NO_HUB)
+        escalationLater.forHub(NO_HUB)
+    }
 
     /** The fleet's settings pages' calls (claude-fleet declarative pages P6). */
     val fleetSettingsActions: FleetSettingsActions = HubFleetSettingsActions(session)
@@ -1030,8 +1050,9 @@ fun App(container: AppContainer) {
                             val lockOn by container.phone.lock.collectAsState()
                             val unlocked by container.phone.unlocked.collectAsState()
                             val locked = lockShown(lockOn, unlocked, gate.available)
-                            // Back on the lock does nothing (review r09 F8).
-                            BackHandler(enabled = locked) {}
+                            // No BackHandler here: the fleet is not composed
+                            // under the lock, so Back leaves the app as it
+                            // does from any first screen (review 12-08 w05-5).
                             if (locked) {
                                 PhoneLockScreen(gate, onUnlocked = container.phone::unlock)
                             } else {
@@ -1159,11 +1180,20 @@ private fun ControlTab(
     helpSettings: HelpSettings,
     /** The hub lets this device apply a fix (`autofix list`'s `can_apply`), for a chat `fix` card's wording. */
     autofixCanApply: Boolean = false,
+    /** Missions, agent actions, review asks and failed routines waiting on the person: the badge's other half. */
+    othersNeedYou: Int = 0,
 ) {
     // The Control tab is Control's conversation (redesign 9.8,
     // 14.7).
     val controlState by control.state.collectAsState()
     val attention by sessions.state.collectAsState()
+    // A confirm is an answer to a permission: with This phone's lock on it
+    // waits for the fingerprint, as a session's dialog does (review 12-08 w11-1).
+    val confirmGate = rememberBiometricGate()
+    val confirmLock by container.phone.lock.collectAsState()
+    val answerConfirm: (String, Boolean) -> Unit = { nonce, ok ->
+        confirmGate.guard(confirmLock, if (ok) "Approve Control's request" else "Deny Control's request") { control.answer(nonce, ok) }
+    }
     // The lifecycle, not the composition: a pocketed phone on
     // this tab must not poll every 4 s (review r16).
     LifecycleStartEffect(control) {
@@ -1172,7 +1202,9 @@ private fun ControlTab(
     }
     val controlRows by repository.sessions.collectAsState()
     val controlAccess by repository.access.collectAsState()
-    val subtitle = "${remember(controlRows, controlAccess) { inboxRows(controlRows, controlAccess).size }} need you"
+    // The badge's and the Inbox's number, with their plural rule (review 12-08 w52-7).
+    val needYou = remember(controlRows, controlAccess) { inboxRows(controlRows, controlAccess).size } + othersNeedYou
+    val subtitle = "$needYou need${if (needYou == 1) "s" else ""} you"
     val controlPrs by pullRequests.state.collectAsState()
     val controlStatus by repository.status.collectAsState()
     val controlToday by today.state.collectAsState()
@@ -1232,7 +1264,7 @@ private fun ControlTab(
             onPauseOrDispose { }
         }
     }
-    // The escalation cards: the rows Needs you reads (shared-in sessions are their owners' to answer).
+    // The escalation cards: the rows Needs you reads (a shared-in session asks this person at Answer or Steer, review w52-8).
     val laterKeys by container.escalationLater.later.collectAsState()
     // A host that answers again ends its Later at FleetRoute, whichever tab is on screen (review w21-1, w24).
     val controlHosts by repository.hosts.collectAsState()
@@ -1244,7 +1276,9 @@ private fun ControlTab(
     }
     val (escalationCards, escalationsOutside) = remember(controlRows, controlAccess, controlState.sessionId, laterKeys, settingsCaps.ask, controlHosts, escalationScope, fleetWide) {
         val later = laterKeys.toSet()
-        val answerable = controlRows.filter { controlAccess.mineOrUnclaimed(it) }
+        // The Inbox's own rule (review w52-8): a session shared at Answer or Steer
+        // that asks is a card too, so a card and Needs you never disagree.
+        val answerable = controlRows.filter { controlAccess.waitsOnMe(it) && answersHere(controlAccess.levelFor(it), it) }
         val all = escalations(answerable, controlState.sessionId, later, formsShown = settingsCaps.ask)
         val ours = if (escalationScope == null) all else escalations(answerable, controlState.sessionId, later, formsShown = settingsCaps.ask, scope = escalationScope)
         // A signed-out login is a card even with no session on it yet (review M3), after the sessions' own cards, whatever the scope.
@@ -1309,7 +1343,7 @@ private fun ControlTab(
                         val asked = controlRows.firstOrNull { it.id == sessionId }?.lastPrompt
                         if (controlToday.available && asksAboutToday(asked)) TodayLink { today.open() }
                         otherForms()
-                        ConfirmCards(controlState, onAnswer = { nonce, ok -> control.answer(nonce, ok) }, onHide = control::hide)
+                        ConfirmCards(controlState, onAnswer = answerConfirm, onHide = control::hide)
                     },
                     formContext = FormContext(
                         rows = controlRows,
@@ -1325,7 +1359,7 @@ private fun ControlTab(
             subtitle = subtitle,
             views = views,
             onWake = { control.wake() },
-            onAnswer = { nonce, ok -> control.answer(nonce, ok) },
+            onAnswer = answerConfirm,
             onDismissError = control::dismissError,
             onHide = control::hide,
             below = {
@@ -1375,6 +1409,10 @@ private fun FleetRoute(
 ) {
     val scope = rememberWorkScope()
     val repository = remember(credentials) { container.repository(credentials, scope) }
+    // Approvals made outside a session's dialog wait for the fingerprint too
+    // when This phone's lock is on (review 12-08 w11-1). Denials do not.
+    val approveGate = rememberBiometricGate()
+    val approveLock by container.phone.lock.collectAsState()
     LifecycleStartEffect(repository) {
         repository.start()
         onStopOrDispose { repository.stop() }
@@ -1512,6 +1550,7 @@ private fun FleetRoute(
             signedOut = { alias, profile -> repository.hosts.value.firstOrNull { it.alias == alias }?.isSignedOut(profile) == true },
             forbidden = { projectId, orgId -> repository.forbiddenAccountsIn(projectId, orgId) },
             level = { repository.access.value.levelFor(it) },
+            refused = { repository.status.value is ConnectionStatus.Refused },
         )
     }
     // A row that leaves Needs you takes its notice and Switch proposal with it (review w17-5).
@@ -1677,8 +1716,13 @@ private fun FleetRoute(
     // hub): the tab leaves the bar, and the app leaves the tab.
     // Only once this connection's catalog is read: at a cold start it is empty,
     // and a restored Work screen would be dropped on the first frame (w05-1).
-    val catalogRead = repository.capabilities.collectAsState().value.tools.isNotEmpty()
-    LaunchedEffect(workState.available, catalogRead) { nav.served(catalogRead, work = workState.available, files = true) }
+    // One snapshot decides (review w05-3): the view models' own `available`
+    // lands a beat after the catalog, and a frame between them dropped a restored screen.
+    val servedCaps by repository.capabilities.collectAsState()
+    val catalogRead = servedCaps.tools.isNotEmpty()
+    LaunchedEffect(servedCaps) {
+        nav.served(catalogRead, work = servedCaps.lists(HubCapabilities.WORK, MyWorkViewModel.TREE), files = servedCaps.downloads)
+    }
     // The Files tab (claude-fleet file downloads): drawn when the hub keeps
     // downloads, following `download:changed` only while it is showing.
     val fileHandoff = rememberFileHandoff()
@@ -1694,7 +1738,7 @@ private fun FleetRoute(
         )
     }
     val filesState by files.state.collectAsState()
-    LaunchedEffect(filesState.available, catalogRead) { nav.served(catalogRead, work = true, files = filesState.available) }
+    // Files is decided with Work above, from the same capabilities (review w05-3).
     val hosts = remember(repository, scope) { HostsViewModel(repository, scope, container.hostActions) }
     val settings = remember(container, scope) {
         SettingsViewModel(container.session, scope, container.appVersion, container.versionActions)
@@ -1828,7 +1872,8 @@ private fun FleetRoute(
                     LaunchedEffect(current.reopen) {
                         when (current.reopen) {
                             SessionsSheet.Today -> today.open()
-                            SessionsSheet.Tidy -> tidy.open()
+                            // The same visit: its ticks and results stay (review w53-4).
+                            SessionsSheet.Tidy -> tidy.reopen()
                             SessionsSheet.Tickets -> tickets.open()
                             null -> return@LaunchedEffect
                         }
@@ -1994,7 +2039,8 @@ private fun FleetRoute(
                         rowOf = workRowOf,
                         handlers = workHandlers,
                         reviewCount = if (reviewState.loaded) reviewState.total else workState.reviewCount,
-                        onStart = { nav.newSession(ticketKey = it) },
+                        // A read-only pairing cannot create: no dead-end form (review 12-08 w53-2).
+                        onStart = if (credentials.canWrite) ({ key: String -> nav.newSession(ticketKey = key) }) else null,
                         tapOpens = workTap,
                     )
                     if (prState.open) {
@@ -2235,6 +2281,11 @@ private fun FleetRoute(
                     LaunchedEffect(missionsState.available) { if (missionsState.available) missions.refresh() }
                     // So is an agent's action waiting for an answer (agents step 5).
                     LaunchedEffect(agentActionsState.available) { agentActionsVm.refresh() }
+                    // Whether Pause all holds an approved action (review w52-4): read once while one waits.
+                    val actionsWait = agentActionsState.pending.isNotEmpty()
+                    LaunchedEffect(actionsWait, automationState.available) {
+                        if (actionsWait && automationState.available && automationState.paused == null) automation.refresh()
+                    }
                     // So is a review a colleague asked of this person ("Ask for review…").
                     LaunchedEffect(Unit) { reviewRequestsVm.refresh() }
                     // And a routine that failed (review w09-7).
@@ -2244,7 +2295,8 @@ private fun FleetRoute(
                     }
                     InboxScreen(
                         rows = rows,
-                        running = all.count { it.claudeStatus == "working" },
+                        // The Working chip's own count: a stuck turn is under Needs you, not working (review w52-11).
+                        running = remember(all) { runningRows(all).size },
                         proposed = proposedList.size,
                         paused = remember(all, access) { pausedRows(all, access).size },
                         proposedList = proposedList,
@@ -2256,15 +2308,22 @@ private fun FleetRoute(
                         onReviewDone = { reviewRequestsVm.done(it) },
                         sessionTitle = { id -> all.firstOrNull { it.id == id }?.let { it.friendlyName ?: it.tmuxName } },
                         agentActions = agentActionsState,
-                        onApproveAction = { agentActionsVm.approve(it) },
+                        onApproveAction = { a ->
+                            approveGate.guard(approveLock, "Approve the agent's action") { agentActionsVm.approve(a, automationState.paused == true) }
+                        },
                         onRejectAction = { agentActionsVm.reject(it) },
-                        onApproveActions = { agentActionsVm.approveAll(it) },
+                        onApproveActions = { g ->
+                            approveGate.guard(approveLock, "Approve all ${g.items.size}") { agentActionsVm.approveAll(g, automationState.paused == true) }
+                        },
                         onRejectActions = { agentActionsVm.rejectAll(it) },
+                        onDismissActionNotice = agentActionsVm::dismissNotice,
+                        automationPaused = automationState.paused == true,
                         inbox = inboxState,
                         rowActions = { row ->
                             inboxRowActions(
                                 row,
-                                credentials.canWrite,
+                                // A refused hub takes no write from here (review w89-3).
+                                credentials.canWrite && inboxList.status !is ConnectionStatus.Refused,
                                 inboxCaps.switchAccount,
                                 row.accountUuid?.let(inboxList.accountUsage::get)?.limitAt(inboxList.nowSeconds, row.launchModel),
                                 access.levelFor(row),
@@ -2292,6 +2351,8 @@ private fun FleetRoute(
                             if (missionsState.available) missions.refresh()
                             reviewRequestsVm.refresh()
                             failedRoutinesVm.refresh()
+                            // An action answered on another device leaves on a pull too (review w52-1).
+                            agentActionsVm.refresh()
                         },
                         onOpenSession = nav::open,
                         // Today opens here, and from Control when asked about the day (TodayLink).
@@ -2300,6 +2361,7 @@ private fun FleetRoute(
                         accountNames = inboxList.accountNames,
                         accountUsage = inboxList.accountUsage,
                         shared = shared,
+                        topItems = fleetSettings.state.collectAsState().value.proposals.isNotEmpty(),
                         top = {
                             // Like every other tab (14.12): the hub's state once, at the top, and a failed pull with its Retry.
                             HubBanner(inboxConnection, asOf = inboxList.staleAt, onRetry = { sessions.refresh() })
@@ -2316,6 +2378,7 @@ private fun FleetRoute(
                                     busy = "#${p.id}" in proposed.busy,
                                     nowSeconds = inboxList.nowSeconds,
                                     onDecide = { id, apply -> fleetSettings.decide(id, apply) },
+                                    error = proposed.proposalErrors[p.id],
                                 )
                             }
                             TipFor(Tip.INBOX, help, helpSettings)
@@ -2338,6 +2401,14 @@ private fun FleetRoute(
                     help = help,
                     helpSettings = helpSettings,
                     autofixCanApply = autofixState.canApply,
+                    // What the Inbox and the badge count beyond sessions (review 12-08 w52-7).
+                    othersNeedYou = needYouCount(
+                        0,
+                        if (missionsState.available) missionWaits(missionsState.missions).size else 0,
+                        agentActionsState.pending.size,
+                        reviewRequestsState.asks.size,
+                        failedRoutines.size,
+                    ),
                 )
                 Screen.More -> {
                     val hostRows by repository.hosts.collectAsState()
@@ -2610,6 +2681,7 @@ private fun FleetRoute(
                     onOpenSession = { id -> tidy.close(); nav.openFrom(id, SessionsSheet.Tidy) },
                     onDismissReopened = { tidy.dismissReopened(it) },
                     onDismissError = tidy::dismissError,
+                    onRetry = { tidy.refresh() },
                 )
                 // New (redesign 14.15): nothing ticked, the outcome per session with Undo and Retry.
                 PhoneTidySheet(
@@ -2665,6 +2737,7 @@ private fun FleetRoute(
                         onApply = { autofix.apply(it) },
                         onLater = { autofix.later(it) },
                         onDismissError = autofix::dismissError,
+                        loginFor = { f -> autofixLogin(f, repository.sessions.value, repository.hosts.value) },
                     ),
                 )
             }
@@ -2694,13 +2767,15 @@ private fun FleetRoute(
                             if (screen != Screen.Missions) nav.openMissions()
                         },
                         onStart = { missions.start(it) },
-                        onDecide = { card, ok, note -> missions.decide(card, ok, note) },
+                        onDecide = { card, ok, note ->
+                            if (ok) approveGate.guard(approveLock, "Approve the mission's request") { missions.decide(card, true, note) } else missions.decide(card, false, note)
+                        },
                         onTogglePause = { missions.togglePause() },
                         onDiscardDraft = { missions.discardDraft() },
                         onDismissError = missions::dismissError,
-                        onApproveSpend = { missions.approveSpend(it, epochSeconds()) },
+                        onApproveSpend = { ask -> approveGate.guard(approveLock, "Approve the mission's spend") { missions.approveSpend(ask, epochSeconds()) } },
                         onDenySpend = { missions.denySpend(it) },
-                        onSignGrant = { level, hours, budget -> missions.signGrant(level, hours, budget) },
+                        onSignGrant = { level, hours, budget -> approveGate.guard(approveLock, "Sign the mission's grant") { missions.signGrant(level, hours, budget) } },
                         onRetryItem = { missions.retryItem(it) },
                         // A task opens as the Work view opens one; only where the hub serves it.
                         onOpenItem = if (workState.available) {
@@ -3248,6 +3323,7 @@ private fun SessionsSheets(
                 onConfirmResume = { tickets.confirmResume() },
                 onCancelResume = tickets::cancelResume,
                 onDismissError = tickets::dismissError,
+                onRefresh = { tickets.refresh() },
                 onOpenFilters = tickets::openFilters,
                 onCloseFilters = tickets::closeFilters,
                 onToggleList = tickets::toggleList,
@@ -3673,7 +3749,8 @@ private fun SessionRoute(
         onOpenRepo = (if (workspace) ({ selectTab(SessionTab.Files) }) else ({ onOpenRepo(sessionId) })).takeIf { hasWorktree },
         showFoldHint = foldHintOwed,
         onFoldHintShown = { container.hints.markShown(Hints.DOUBLE_TAP) },
-        onAnswerInWords = { vm.answerInWords() },
+        onAnswerInWords = { answerGate.guard(answerLock, "Answer ${state.session?.displayName ?: "the session"}") { vm.answerInWords() } },
+        onFormSubmit = { submit -> answerGate.guard(answerLock, "Answer ${state.session?.displayName ?: "the session"}") { submit() } },
         onRetryNotSent = { vm.retryNotSent() },
         onEditNotSent = vm::editNotSent,
         onRetryLastTurn = { vm.retryLastTurn(it) },
@@ -3685,9 +3762,10 @@ private fun SessionRoute(
         onPaneKey = { vm.pressKey(it) },
         later = run {
             val names by repository.accountNames.collectAsState()
+            val hostsNow by repository.hosts.collectAsState()
             val usage by repository.accountUsage.collectAsState()
             SessionLaterHost(
-                onSendLater = { text, timing, accepted -> vm.sendLater(text, timing, accepted) },
+                onSendLater = { text, timing, choice, accepted -> vm.sendLater(text, timing, choice, accepted) },
                 onLoadQueued = { vm.loadQueued() },
                 onCancelQueued = { vm.cancelQueued(it) },
                 onDismissNotice = vm::dismissSendLaterNotice,
@@ -3697,6 +3775,11 @@ private fun SessionRoute(
                 onWait = vm::waitForReset,
                 limitResetsAt = state.session?.let { s -> s.accountUuid?.let(usage::get)?.limitAt(state.nowSeconds, s.launchModel) }?.resetsAt,
                 accountName = { uuid -> names[uuid] },
+                // The session's own login when it is signed out: Sign in again on the card (review w87-1).
+                signInTarget = state.session?.let { s ->
+                    hostsNow.firstOrNull { it.alias == s.hostAlias }?.takeIf { it.isSignedOut(s.claudeProfile) }
+                        ?.let { h -> dev.claudefleet.mobile.model.loginTarget(h, s.claudeProfile) }
+                },
             )
         },
         tune = PromptTuneHost(
@@ -3722,7 +3805,8 @@ private fun SessionRoute(
                 // Rendered, in the Files tab.
                 onRead = if (repoVm != null && caps.repoFiles) ({ selectTab(SessionTab.Files); repoVm.openFile(planReady.path); Unit }) else null,
                 // One prompt, kept by the hub until the agent is idle; the card goes once it is taken.
-                onApprove = if (caps.sendLater) ({ vm.sendLater(planApprovedPrompt(planReady.path)) { planVm.settle(planReady) }; Unit }) else null,
+                // "Approve plan" starts the agent changing code: through This phone's lock (review w98-5).
+                onApprove = if (caps.sendLater) ({ answerGate.guard(answerLock, "Approve the plan") { vm.sendLater(planApprovedPrompt(planReady.path)) { planVm.settle(planReady) } } }) else null,
                 onDismiss = { planVm.settle(planReady) },
             )
         } else {

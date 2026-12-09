@@ -7,10 +7,37 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.contentOrNull
 import dev.claudefleet.mobile.model.leftPct
 
 /** What a banner shows: a title, a sentence, and the raw hub text behind a Details expander. */
-data class Friendly(val title: String, val body: String, val isError: Boolean, val details: String? = null)
+data class Friendly(
+    val title: String,
+    val body: String,
+    val isError: Boolean,
+    val details: String? = null,
+    /**
+     * A transport failure from before the request left the phone
+     * ([HubError.Transport.neverSent]): nothing ran, so once the hub answers
+     * again the banner is no longer true (review w98-6).
+     */
+    val neverSent: Boolean = false,
+) {
+    /**
+     * Both halves on one line, for a notice with no Details expander (review
+     * w34-5): "$title. $body", or "$title: $details" where the body only
+     * points at a Details that one line does not have.
+     */
+    fun line(): String {
+        val pointsAtDetails = "under Details" in body
+        val d = details?.trim()?.takeIf { it.isNotEmpty() }
+        return when {
+            pointsAtDetails && d != null -> "$title: $d"
+            pointsAtDetails -> "$title."
+            else -> "$title. ${body.trim()}".trimEnd()
+        }
+    }
+}
 
 const val NO_TRANSCRIPT = "E_NO_TRANSCRIPT"
 
@@ -89,6 +116,9 @@ private fun friendlyWords(t: Throwable): Friendly {
             // The hub's text is written for agents ("pass over_limit_ok"); the
             // person gets what is spent and where to go (review w12-1).
             "E_ACCOUNT_LIMIT" -> accountLimitWords(t.details, raw)
+            // Add host over SSH that failed: nothing refused it, the hub could
+            // not reach the host. ssh's own reason picks the step (review 12-08 w33-4).
+            "E_PROBE" -> probeWords(t.details, raw)
             // Transport and internal failures carry log text, and nothing
             // refused anything: a plain sentence, the text under Details
             // (review w15-3, the desktop's `PLAIN`).
@@ -109,11 +139,19 @@ private fun friendlyWords(t: Throwable): Friendly {
             isError = true,
             details = raw,
         )
-        is HubError.Transport -> Friendly(
+        is HubError.Transport -> if (t.unreadable) {
+            Friendly(
+                "The hub's answer couldn't be read",
+                "The hub and this app may be on different versions; update the older one.",
+                isError = true,
+                details = raw,
+            )
+        } else Friendly(
             "Cannot reach the hub",
             "Check the network and the hub address.",
             isError = true,
             details = raw,
+            neverSent = t.neverSent,
         )
         is HubError -> Friendly(
             "The hub answered oddly",
@@ -183,6 +221,20 @@ fun canStartAnyway(t: Throwable): Boolean {
  * past its pause line (the desktop's `accountLimitText`: the reading, the
  * pause line, the login with room), or neither named.
  */
+private fun probeWords(details: JsonElement?, raw: String): Friendly {
+    val kind = (((details as? JsonObject)?.get("ssh_failure") as? JsonObject)?.get("kind") as? JsonPrimitive)?.contentOrNull
+    val body = when (kind) {
+        "host_key_unknown" -> "The hub doesn't know the host's SSH key yet. Add it to the hub's known_hosts (ssh-keyscan), then try again."
+        "host_key_changed" -> "The host's SSH key changed. If the host was reinstalled, replace its key in the hub's known_hosts; otherwise find out why first."
+        "auth_denied" -> "The host refused the hub's SSH key. Add the hub's key to the host's authorized_keys, then try again."
+        "dns_fail" -> "The host's name doesn't resolve from the hub. Check the address (or the ssh config's HostName)."
+        "refused" -> "Nothing answered on the host's SSH port. Check that sshd runs there."
+        "timeout" -> "The host didn't answer in time. Check that it is up and reachable from the hub."
+        else -> "Check that the host is up and reachable from the hub, then try again."
+    }
+    return Friendly("Couldn't reach the host over SSH", body, isError = true, details = raw)
+}
+
 private fun accountLimitWords(details: JsonElement?, raw: String): Friendly {
     if (details.field("daily_limit_usd") != null) {
         return Friendly(

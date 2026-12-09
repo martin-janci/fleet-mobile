@@ -61,6 +61,18 @@ class RoutineFailedTest {
         assertEquals(emptySet(), routineFailedAlerts(setOf(2L), emptyList()).second)
     }
 
+    /** Reviews w58-4, w85-3: a run that left `failing` (a retry took) has its notification taken down. */
+    @Test
+    fun a_run_that_stops_failing_is_resolved() {
+        assertEquals(listOf(2L), routineFailedResolved(setOf(2L, 3L), listOf(failing(3))))
+        assertEquals(emptyList(), routineFailedResolved(null, emptyList()), "a first look takes nothing down")
+        val watch = RoutineFailedWatch(FakePrefs())
+        watch.look(listOf(failing(5)))
+        assertEquals(emptyList(), watch.resolved)
+        watch.look(emptyList())
+        assertEquals(listOf(5L), watch.resolved)
+    }
+
     @Test
     fun a_run_with_no_reason_says_its_host() {
         assertEquals("pine", routineFailedAlerts(emptySet(), listOf(failing(4, reason = " "))).first.single().text)

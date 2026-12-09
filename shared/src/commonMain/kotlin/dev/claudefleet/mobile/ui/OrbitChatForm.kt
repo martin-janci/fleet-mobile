@@ -184,6 +184,8 @@ internal fun OrbitChatFormCard(
     seed: Map<String, JsonElement> = emptyMap(),
     /** Control's help for its forms ([FormContext]): the work an answer started, Jev's host; null lends none. */
     formContext: FormContext? = null,
+    /** Runs a submit, through This phone's lock where the caller has one; see [ChatFormCard]. */
+    gate: (() -> Unit) -> Unit = { it() },
 ) {
     val o = Fleet.colors
     val scope = rememberCoroutineScope()
@@ -268,7 +270,7 @@ internal fun OrbitChatFormCard(
                             }
                             FormActions(s, canAnswer, model) {
                                 Button(
-                                    onClick = { model.answer() },
+                                    onClick = { gate { model.answer() } },
                                     enabled = !s.busy && s.ready,
                                     modifier = Modifier.heightIn(min = OrbitTokens.spacing("touch-min").dp).testTag(FORM_ANSWER),
                                 ) { if (s.busy) SendingLabel() else Text(spec.submit ?: "Send answers") }
@@ -296,6 +298,7 @@ internal fun OrbitChatFormCard(
                                         askedBy = sessionName,
                                         why = form.why,
                                         onClose = { paging = false },
+                                        gate = gate,
                                     )
                                 }
                                 if (full) {
@@ -449,6 +452,7 @@ private fun PagedForm(
     askedBy: String,
     why: String?,
     onClose: () -> Unit,
+    gate: (() -> Unit) -> Unit = { it() },
 ) {
     val o = Fleet.colors
     val pages = formPages(spec, s.values)
@@ -504,7 +508,7 @@ private fun PagedForm(
             ) { Text(firstBackLabel(index, full)) }
             Spacer(Modifier.weight(1f))
             Button(
-                onClick = { if (last) model.answer() else at = index + 1 },
+                onClick = { if (last) gate { model.answer() } else at = index + 1 },
                 enabled = !s.busy && missing == null && (!last || s.ready),
                 modifier = Modifier.heightIn(min = OrbitTokens.spacing("touch-min").dp).testTag(FORM_NEXT),
             ) { if (s.busy) SendingLabel() else Text(pageButton(missing, last, spec.submit)) }

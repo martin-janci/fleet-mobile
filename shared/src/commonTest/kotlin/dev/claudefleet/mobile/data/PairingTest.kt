@@ -318,6 +318,22 @@ class AppSessionTest {
         app.revoke()
         assertNull(app.justPaired.value)
         watch.cancel()
+    }
+
+    /** Review 12-08 w11-3: a forget and a revoke tell the container, which clears what was typed. */
+    @Test
+    fun a_forget_or_a_revoke_runs_the_unpaired_hook() = runTest {
+        var unpaired = 0
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/healthz") respond("fleet-hub ok\n", HttpStatusCode.OK) else respond(pairOk(), HttpStatusCode.OK, jsonHeaders)
+        }
+        val app = AppSession(FakeSecrets(), HttpClient(engine), onUnpaired = { unpaired += 1 })
+        app.pair("$BASE/pair#$CODE")
+        app.forget()
+        assertEquals(1, unpaired)
+        app.pair("$BASE/pair#$CODE")
+        app.revoke()
+        assertEquals(2, unpaired)
         // A cold start with a stored credential goes straight in.
         val (cold, _, _) = session(secrets = FakeSecrets(Credentials(BASE, "tok", "phone", "full"))) { "" to HttpStatusCode.OK }
         cold.restore()

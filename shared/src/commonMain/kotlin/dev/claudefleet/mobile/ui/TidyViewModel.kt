@@ -37,6 +37,11 @@ data class TidyUiState(
     val undone: Set<Long> = emptySet(),
     /** Sessions whose Undo or Retry is on the wire. */
     val pending: Set<Long> = emptySet(),
+    /**
+     * The last read of the candidates failed: the list is not "nothing to
+     * tidy" and may be stale (review w53-5); the banner offers Retry.
+     */
+    val readFailed: Boolean = false,
 ) {
     fun choiceOf(c: TidyCandidate): TidyChoice? = chosen[c.sessionId] ?: tidyDefault(c)
 
@@ -73,6 +78,7 @@ class TidyViewModel(
         val sent: Map<Long, TidyApplyItem> = emptyMap(),
         val undone: Set<Long> = emptySet(),
         val pending: Set<Long> = emptySet(),
+        val readFailed: Boolean = false,
     )
 
     private val local = MutableStateFlow(Local())
@@ -92,6 +98,7 @@ class TidyViewModel(
             resultNames = l.resultNames,
             undone = l.undone,
             pending = l.pending,
+            readFailed = l.readFailed,
         )
     }.stateIn(scope, SharingStarted.Eagerly, TidyUiState())
 
@@ -107,6 +114,19 @@ class TidyViewModel(
         }
         read()
     }
+
+    /**
+     * Back from a candidate's session (its name opened it): the same visit,
+     * so the ticks, the choices and an Apply's results with their Undo stay;
+     * the list is read again (review w53-4). [open]'s reset is for a new visit.
+     */
+    fun reopen(): Job = scope.launch {
+        local.update { it.copy(open = true) }
+        read()
+    }
+
+    /** Read the candidates again: the failed-read banner's Retry (review w53-5). */
+    fun refresh(): Job = scope.launch { read() }
 
     fun close() {
         local.update { it.copy(open = false) }
@@ -237,12 +257,12 @@ class TidyViewModel(
                 // A choice the candidate no longer offers (Archive once it is archived) is not sent.
                 val offered = report.candidates.associate { it.sessionId to tidyChoices(it) }
                 val chosen = l.chosen.filter { (id, choice) -> choice in offered[id].orEmpty() }
-                l.copy(loading = false, candidates = report.candidates, ticked = ticked, chosen = chosen, reopened = reopened)
+                l.copy(loading = false, readFailed = false, candidates = report.candidates, ticked = ticked, chosen = chosen, reopened = reopened)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            local.update { it.copy(loading = false, error = friendly(t)) }
+            local.update { it.copy(loading = false, readFailed = true, error = friendly(t)) }
         }
     }
 }
@@ -257,4 +277,6 @@ data class TidyHandlers(
     val onOpenSession: (Long) -> Unit = {},
     val onDismissReopened: (Long) -> Unit = {},
     val onDismissError: () -> Unit = {},
+    /** Read the candidates again after a failed read (review w53-5). */
+    val onRetry: () -> Unit = {},
 )

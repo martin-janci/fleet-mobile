@@ -44,6 +44,19 @@ class DraftMemoryTest {
         assertEquals(null, first.recallNotSent(12)?.text, "hub A's refused prompt is not hub B's #12's")
     }
 
+    /** Review 12-08 w11-3: Forget this hub, then the same hub paired again, starts with no drafts. */
+    @Test
+    fun forgetting_the_hub_then_pairing_the_same_hub_again_keeps_nothing() {
+        val prefs = FakePrefs()
+        val drafts = DraftMemory(prefs)
+        drafts.forHub("https://a.example")
+        drafts.keep(12, "Ana's half-written prompt")
+        drafts.forHub(dev.claudefleet.mobile.NO_HUB)
+        drafts.forHub("https://a.example")
+        assertEquals("", drafts.recall(12))
+        assertEquals("", DraftMemory(prefs).recall(12))
+    }
+
     @Test
     fun a_sent_draft_is_dropped_from_the_store() {
         val prefs = FakePrefs()

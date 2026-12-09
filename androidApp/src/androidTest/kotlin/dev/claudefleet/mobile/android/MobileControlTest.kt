@@ -3,6 +3,8 @@ package dev.claudefleet.mobile.android
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -66,7 +68,13 @@ class MobileControlTest {
         compose.onNodeWithText("ci-bot asks").assertExists()
         compose.onNodeWithText("Stop pine/api").assertExists()
         assertEquals(emptyList<Pair<String, Boolean>>(), answers)
-        compose.onNodeWithTag(CONFIRM_APPROVE_TAG + "n1").performClick()
+        // A card that just appeared takes no tap until it settles (CONFIRM_SETTLE_MS,
+        // 600 ms; review w52-10): a tap meant for the card that was there is dropped.
+        compose.onNodeWithTag(CONFIRM_APPROVE_TAG + "n1").assertIsNotEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<Pair<String, Boolean>>(), answers)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithTag(CONFIRM_APPROVE_TAG + "n1").assertIsEnabled().performClick()
         compose.onNodeWithTag(CONFIRM_DENY_TAG + "n2").performClick()
         compose.waitForIdle()
         assertEquals(listOf("n1" to true, "n2" to false), answers)
@@ -163,7 +171,7 @@ class MobileControlTest {
                 )
             }
         }
-        compose.onNodeWithText("Settings › Devices", substring = true).assertExists()
+        compose.onNodeWithText("Replace Control from the desktop's Control panel", substring = true).assertExists()
         compose.onNodeWithTag(CONTROL_WAKE_TAG).assertDoesNotExist()
     }
 

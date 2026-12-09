@@ -328,6 +328,13 @@ class FleetRepository(
      * half-built snapshot still cannot reach the flows.
      */
     override suspend fun refresh() {
+        // Every pull gets Sessions' guards (review 12-08 w34-3): a hub this
+        // build refused is not re-listed into the snapshot it refused, and a
+        // pull while the stream is down also wakes the reconnect loop.
+        val now = _status.value
+        if (now is ConnectionStatus.Refused) return
+        // Only a running loop is woken; a stopped one stays stopped.
+        if (now !is ConnectionStatus.Connected && job?.isActive == true) wake.trySend(Unit)
         relist()
         // A pull or a `lagged` resync re-reads *My work* too: which tickets
         // are the person's changes on the tracker, and no frame says so. A

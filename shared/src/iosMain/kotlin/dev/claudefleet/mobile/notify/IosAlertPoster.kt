@@ -74,7 +74,7 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
      * the hidden body says what is behind it (review w38-4).
      */
     private fun registerCategories() {
-        val all = needsYouCategories() + missionCategories()
+        val all = needsYouCategories() + missionCategories() + (PLAIN_CATEGORY to emptyList<NotifyAction>())
         val categories = all.map { (id, buttons) ->
             val actions = buttons.map { a ->
                 UNNotificationAction.actionWithIdentifier(
@@ -96,10 +96,12 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
 
     /** A routine run failed: one per run, in the same thread; a tap opens that routine in Automation. */
     override fun postRoutine(alert: RoutineFailedAlert) {
+        registerCategories()
         val content = UNMutableNotificationContent().apply {
             setTitle(alert.title)
             setBody(alert.text)
             setThreadIdentifier(NEEDS_YOU_THREAD)
+            setCategoryIdentifier(PLAIN_CATEGORY)
             setUserInfo(withHub(ROUTINE_ID_KEY to NSNumber.numberWithLongLong(alert.routineId)))
             setSound(UNNotificationSound.defaultSound)
         }
@@ -128,10 +130,12 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
 
     /** Quiet hours ended (review w11-12): one notification for the sessions they held that still wait; a tap opens the app. */
     override fun postQuietSummary(count: Int) {
+        registerCategories()
         val content = UNMutableNotificationContent().apply {
             setTitle(quietSummaryTitle(count))
             setBody(QUIET_SUMMARY_TEXT)
             setThreadIdentifier(NEEDS_YOU_THREAD)
+            setCategoryIdentifier(PLAIN_CATEGORY)
             hub()?.let { setUserInfo(mapOf<Any?, Any?>(HUB_KEY to it)) }
             setSound(UNNotificationSound.defaultSound)
         }
@@ -143,6 +147,10 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
 
     override fun withdrawQuietSummary() {
         center.removeDeliveredNotificationsWithIdentifiers(listOf("${NEEDS_YOU_ID_PREFIX}quiet-summary"))
+    }
+
+    override fun withdrawRoutine(runId: Long) {
+        center.removeDeliveredNotificationsWithIdentifiers(listOf("${NEEDS_YOU_ID_PREFIX}routine-$runId"))
     }
 
     override fun withdrawMission(missionId: Long) {

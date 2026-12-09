@@ -299,7 +299,7 @@ internal fun WorkFiltersSheet(
 /** Placement rules, read-only: they are made and changed on the desktop. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RulesSheet(rules: List<WorkRule>, onClose: () -> Unit) {
+internal fun RulesSheet(rules: List<WorkRule>, onClose: () -> Unit, loading: Boolean = false, error: String? = null) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Placement rules", style = MaterialTheme.typography.titleLarge)
@@ -308,7 +308,12 @@ internal fun RulesSheet(rules: List<WorkRule>, onClose: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (rules.isEmpty()) Text("No rules yet.", style = MaterialTheme.typography.bodyMedium)
+            // "No rules yet" only after a read that worked (review w53-9).
+            when {
+                error != null -> Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                loading && rules.isEmpty() -> Text("Reading the rules…", style = MaterialTheme.typography.bodyMedium)
+                rules.isEmpty() -> Text("No rules yet.", style = MaterialTheme.typography.bodyMedium)
+            }
             for (rule in rules) {
                 Column {
                     Text(

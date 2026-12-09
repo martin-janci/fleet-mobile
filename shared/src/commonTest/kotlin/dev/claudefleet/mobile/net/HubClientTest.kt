@@ -1075,6 +1075,44 @@ class HubClientTest {
         assertFalse("session_id" in rename, "a rename is of the item, not a session")
     }
 
+    /** Review 12-08 w71-2: the hub drops an unknown key without a word, so the safety options' keys are pinned. */
+    @Test
+    fun a_background_agent_sends_its_safety_options_under_the_hubs_keys() = runTest {
+        val sent = mutableListOf<JsonObject>()
+        val client = clientAnswering { body -> assertEquals("new_bg_session", body.tool()); sent += body.args(); "{}" }
+
+        client.newBgSession(
+            "pine",
+            "n",
+            "p",
+            dev.claudefleet.mobile.model.BackgroundOptions(projectId = 3, agent = "codex", readOnly = true, stopAfterSecs = 600, stopAfterUsd = 5.0),
+        )
+        client.newBgSession("pine", "n", "p")
+
+        val (full, plain) = sent
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"host_alias":"pine","name":"n","prompt":"p","project_id":3,"agent":"codex","read_only":true,"stop_after_secs":600,"stop_after_usd":5.0}""",
+            ),
+            full,
+        )
+        assertEquals(setOf("host_alias", "name", "prompt"), plain.keys, "an older hub sees the call it knew")
+    }
+
+    @Test
+    fun the_session_list_asks_for_lost_rows_too() = runTest {
+        // Review 12-08 w55-1: a re-list without it dropped every lost row.
+        val sent = mutableListOf<JsonObject>()
+        val client = clientAnswering { body -> assertEquals("list_sessions", body.tool()); sent += body.args(); "[]" }
+
+        client.listSessions()
+
+        val args = sent.single()
+        assertEquals(false, args["summary"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals("phone", args["view"]!!.jsonPrimitive.content)
+        assertEquals(true, args["include_lost"]!!.jsonPrimitive.content.toBoolean())
+    }
+
     @Test
     fun start_and_resume_send_their_arguments_and_leave_out_what_was_not_chosen() = runTest {
         val sent = mutableListOf<JsonObject>()
@@ -1084,12 +1122,19 @@ class HubClientTest {
         client.startWork("PAY-9", hostAlias = "pine")
         client.resumeWork("PAY-9", hostAlias = "hetzner")
         client.resumeWork("PAY-9")
+        client.startWork("PAY-9", hostAlias = "pine", planFirst = "Plan first.")
 
         val (start, startDefault, resume, resumeDefault) = sent
+        val planned = sent[4]
         assertEquals("start", start["action"]!!.jsonPrimitive.content)
         assertEquals(3, start["project_id"]!!.jsonPrimitive.int)
         assertFalse("project_id" in startDefault, "no project: the hub picks the one that last worked on PAY-*")
-        for (never in listOf("brief", "with_brief")) assertFalse(never in start, "the phone never sends a brief")
+        // Review 12-08 w54-1: the hub builds the ticket's brief only when asked.
+        assertEquals(true, start["with_brief"]!!.jsonPrimitive.content.toBoolean())
+        assertFalse("brief" in start, "the phone never edits the brief")
+        assertFalse("plan_first" in start)
+        assertEquals("Plan first.", planned["plan_first"]!!.jsonPrimitive.content)
+        assertEquals(true, planned["with_brief"]!!.jsonPrimitive.content.toBoolean())
         assertEquals("last", resume["mode"]!!.jsonPrimitive.content)
         assertEquals("hetzner", resume["host_alias"]!!.jsonPrimitive.content)
         assertFalse("host_alias" in resumeDefault)
@@ -1294,8 +1339,9 @@ class HubClientTest {
         assertEquals("PAY-9", args["key"]!!.jsonPrimitive.content)
         assertEquals("pine", args["host_alias"]!!.jsonPrimitive.content)
         assertEquals(listOf(3, 4, 5, 6, 7), args["project_ids"]!!.jsonArray.map { it.jsonPrimitive.int })
+        assertEquals(true, args["with_brief"]!!.jsonPrimitive.content.toBoolean(), "each sibling gets the ticket's brief (12-08 w54-1)")
         assertFalse("force_cross_org" in args, "the phone never forces a cross-org start")
-        for (never in listOf("project_id", "brief", "with_brief")) assertFalse(never in args, never)
+        for (never in listOf("project_id", "brief")) assertFalse(never in args, never)
 
         assertEquals(listOf(61L), r.started.map { it.id })
         assertEquals(3L, r.started.single().projectId)

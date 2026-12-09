@@ -90,7 +90,15 @@ fun needsYouAlerts(
         if (reason != null && reason in FACT_REASONS) {
             // The row's own key rides along under the fact, so that when the
             // block lifts an old Failed or Done is not news again (review w11-3).
-            now[row.id] = factKey(reason, ownKey(before))
+            // A turn that failed at the limit reads as the limit on the hub: its own
+            // key is the Failed it will read as once the window resets, so the
+            // reset does not ring once per session that hit it (review w58-6).
+            val own = if (reason == "account_limit" && row.claudeStatus == "failed") {
+                if (row.kind == "bg") "failed" else "stop_failed"
+            } else {
+                ownKey(before)
+            }
+            now[row.id] = factKey(reason, own)
             val cause = "$reason@${if (reason == "host_down") row.hostAlias else row.accountUuid ?: row.hostAlias}"
             if (factOf(before) == reason) known += cause else blocked.getOrPut(cause) { mutableListOf() } += row
             continue

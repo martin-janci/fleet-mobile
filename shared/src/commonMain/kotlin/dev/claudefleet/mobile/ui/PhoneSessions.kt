@@ -455,6 +455,8 @@ fun SessionsTab(
                                         nowSeconds = state.nowSeconds,
                                         live = live,
                                         showWork = work == null,
+                                        // Org headings merge every host's rows: say which (review 12-08 w51-8).
+                                        showHost = state.groupMode == GroupMode.ORG,
                                         accountName = row.accountUuid?.let(state.accountNames::get),
                                         limit = state.limitOf(row),
                                         onClick = { tap(row.id) },
@@ -767,10 +769,12 @@ private fun SearchHeader(
             ) {
                 items(SearchScope.entries.toList(), key = { it.name }) { s ->
                     val n = counts[s]
+                    val label = if (n != null && query.isNotBlank()) "${s.label} $n" else s.label
                     FilterChip(
                         selected = s == scope,
                         onClick = { onScope(s) },
-                        label = { Text(if (n != null && query.isNotBlank()) "${s.label} $n" else s.label) },
+                        label = { Text(label) },
+                        modifier = Modifier.exclusiveChoice(label, s == scope) { onScope(s) },
                     )
                 }
             }

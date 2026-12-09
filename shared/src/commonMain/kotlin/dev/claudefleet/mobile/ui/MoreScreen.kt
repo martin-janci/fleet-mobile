@@ -21,7 +21,6 @@ import dev.claudefleet.mobile.model.leftText
 import dev.claudefleet.mobile.model.isSignalLost
 import dev.claudefleet.mobile.model.limitAt
 import dev.claudefleet.mobile.model.relativeWithin
-import kotlin.math.roundToInt
 import dev.claudefleet.mobile.ui.components.ScreenHeader
 import dev.claudefleet.mobile.ui.kit.PhoneRow
 import dev.claudefleet.mobile.ui.theme.Fleet
@@ -90,7 +89,8 @@ fun accountsLine(usage: Collection<AccountUsageSnapshot>, now: Long, accountName
 fun filesLine(files: Int, transfer: Transfer?): String {
     val count = if (files == 1) "1 file" else "$files files"
     transfer ?: return count
-    val pct = transfer.fraction?.let { " · ${(it * 100).roundToInt()}%" }.orEmpty()
+    // Floored: 100% only once it is done (review 12-08 w57-7).
+    val pct = transfer.fraction?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
     return "$count · ${transfer.name}$pct"
 }
 

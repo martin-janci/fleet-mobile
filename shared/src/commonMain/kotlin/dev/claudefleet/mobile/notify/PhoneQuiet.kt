@@ -29,16 +29,20 @@ fun clockText(minute: Int): String {
     return "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
 }
 
-/** "07:05" (or "7:05") as a minute of the day; null when it is not a time. Read as [parseQuietHours] reads each end. */
+/**
+ * "07:05", "7:05", "7.05", "0705" or "7" as a minute of the day; null when it
+ * is not a time. The field opens the number pad, which has no `:` (review
+ * 12-08 w57-6), so a dot, four digits or the hour alone are taken too.
+ */
 fun parseClock(v: String): Int? {
-    val parts = v.trim().split(':')
-    if (parts.size != 2) return null
-    val (h, m) = parts
-    if (h.isEmpty() || h.length > 2 || m.length != 2) return null
-    val hh = h.toIntOrNull() ?: return null
-    val mm = m.toIntOrNull() ?: return null
+    val m = CLOCK.matchEntire(v.trim()) ?: return null
+    val (h1, m1, h2, m2) = m.destructured
+    val hh = (h1.ifEmpty { h2 }).toIntOrNull() ?: return null
+    val mm = (m1.ifEmpty { m2 }).ifEmpty { "0" }.toIntOrNull() ?: return null
     return if (hh in 0..23 && mm in 0..59) hh * 60 + mm else null
 }
+
+private val CLOCK = Regex("""(\d{1,2})(?:[:.](\d{2}))?|(\d{2})(\d{2})""")
 
 private const val PHONE_QUIET_PREF = "phone.quiet"
 

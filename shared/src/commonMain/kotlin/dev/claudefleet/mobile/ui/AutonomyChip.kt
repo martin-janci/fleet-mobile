@@ -1,6 +1,9 @@
 package dev.claudefleet.mobile.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,6 +31,7 @@ import dev.claudefleet.mobile.model.autonomyOf
 import dev.claudefleet.mobile.model.autonomyWord
 import dev.claudefleet.mobile.model.autonomyWrites
 import dev.claudefleet.mobile.ui.kit.OrbitChip
+import dev.claudefleet.mobile.ui.theme.OrbitTokens
 import dev.claudefleet.mobile.ui.theme.Fleet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -108,13 +112,17 @@ fun AutonomyChip(
     if (!state.loaded) return
     val o = Fleet.colors
     var open by remember { mutableStateOf(false) }
-    OrbitChip(
-        if (short) "${autonomyWord(state.current)} ▾" else "Autonomy · ${autonomyWord(state.current)}",
+    // The tap target is the touch minimum around the drawn pill (review 12-08 w43-2).
+    Box(
         modifier = Modifier
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clickable(onClickLabel = "Change Control's autonomy") { open = true }
+            .padding(horizontal = 12.dp)
+            .heightIn(min = OrbitTokens.spacing("touch-min").dp)
+            .clickable(onClickLabel = "Change Control's autonomy", role = Role.Button) { open = true }
             .testTag(AUTONOMY_CHIP_TAG),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        OrbitChip(if (short) "${autonomyWord(state.current)} ▾" else "Autonomy · ${autonomyWord(state.current)}")
+    }
     if (!open) return
     ModalBottomSheet(onDismissRequest = { open = false }) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -123,7 +131,8 @@ fun AutonomyChip(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = !state.busy, role = Role.RadioButton) { onSet(a) }
+                        // selectable, so TalkBack says which position is on (review 12-08 w43-2).
+                        .selectable(selected = state.current == a, enabled = !state.busy, role = Role.RadioButton) { onSet(a) }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.Top,
                 ) {

@@ -45,7 +45,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +58,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -181,6 +181,8 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.material3.IconButtonDefaults
 import dev.claudefleet.mobile.ui.kit.Atom
 import dev.claudefleet.mobile.ui.kit.BottomSheet
@@ -327,6 +329,8 @@ fun SessionScreen(
     tabs: SessionTabsHost? = null,
     /** Answer the question up now with the draft ([SessionViewModel.answerInWords]); New bar only. */
     onAnswerInWords: () -> Unit = {},
+    /** Runs a submit of the session's form card, through This phone's lock (review w98-5). */
+    onFormSubmit: (() -> Unit) -> Unit = { it() },
     /**
      * Recovery on the New bar (redesign 14.5): send a kept "Not sent" prompt
      * again, put it back in the box, and send a failed session's last prompt
@@ -766,8 +770,9 @@ fun SessionScreen(
             } else {
                 ConnectionBanner(status, state.hubReachable)
             }
-            // A send's failure is drawn by the composer, where the thumb is.
-            if (!state.errorFromSend) ErrorBanner(state.error, onDismiss = onDismissError)
+            // A send's failure is the composer's; a read's failing meanwhile still shows here (review w34-1).
+            val headerError = if (state.errorFromSend) state.readError else state.error
+            ErrorBanner(headerError, onDismiss = onDismissError)
             ErrorBanner(notice, onDismiss = onDismissNotice)
             state.hostTrouble?.let { HostTroubleStrip(it) }
             // Behind an open sheet a banner cannot be read: the sheet shows it instead.
@@ -990,6 +995,7 @@ fun SessionScreen(
                     }.takeIf { !state.readOnly && state.connected },
                     seed = draftAnswers,
                     formContext = control?.formContext,
+                    gate = onFormSubmit,
                 )
             }
             // While the person types, Control's cards step aside for the
@@ -1170,7 +1176,8 @@ fun SessionScreen(
                                         // A chip that sends is the reader answering: show
                                         // them the newest turn, where the answer will land.
                                         onSendQuick = { scrollToNewest(); onSendQuick(it) },
-                                        onFill = onDraftChange,
+                                        // A fill chip adds to what is typed (review 12-08 w51-6).
+                                        onFill = { onDraftChange(withHistoryEntry(state.draft, it)) },
                                         onAdd = onAddQuickReply,
                                         onEdit = onEditQuickReply,
                                         onRemove = onRemoveQuickReply,
@@ -1403,7 +1410,11 @@ private fun CompactSessionBar(state: SessionUiState, onBack: () -> Unit, onExpan
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(COMPACT_BAR_HEIGHT)
+                    // At least the bar's height; taller when a large font needs it
+                    // (review 12-08 w43-5). Intrinsic, so the tap target's
+                    // fillMaxHeight fills the bar, not the screen.
+                    .heightIn(min = COMPACT_BAR_HEIGHT)
+                    .height(IntrinsicSize.Min)
                     .padding(start = 4.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2820,7 +2831,8 @@ private val RESULT_FOLDED_HEIGHT = 160.dp
 private fun EmptyConversation(state: SessionUiState, onRetry: () -> Unit = {}) {
     // A read that failed is not an empty conversation: saying "No turns yet"
     // about a busy session the phone could not reach was simply untrue.
-    val failed = state.error != null && !state.errorFromSend && state.session?.kind != "shell"
+    // Only a read's failure: an action's failure is not a conversation that failed to load (review w34-1).
+    val failed = state.readError != null && state.session?.kind != "shell"
     val text = when {
         // Before the stream's first list (a cold start from a notification),
         // a missing row is not yet news (review r09 F9).
@@ -3482,9 +3494,16 @@ private fun QuickReplyChip(
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box {
+        // The chip is the one node a screen reader sees: its own click is the
+        // real one and it carries the long press as an action, so a double
+        // tap under TalkBack sends (review 12-08 w43-1). The overlay below
+        // takes touch only, through pointerInput, which adds no semantics.
         SuggestionChip(
-            onClick = {},
+            onClick = { if (enabled) onClick() },
             enabled = enabled,
+            modifier = Modifier.semantics {
+                if (onLongClick != null) onLongClick(label = "Edit quick reply") { onLongClick(); true }
+            },
             label = {
                 // The mark is its own Text so the caption stays the chip's
                 // exact text — for a screen reader and for a test finding it.
@@ -3504,14 +3523,21 @@ private fun QuickReplyChip(
             },
             interactionSource = interaction,
         )
+        val tap by rememberUpdatedState(onClick)
+        val hold by rememberUpdatedState(onLongClick)
+        val on by rememberUpdatedState(enabled)
         Box(
-            modifier = Modifier.matchParentSize().combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onLongClickLabel = onLongClick?.let { "Edit quick reply" },
-                onLongClick = onLongClick,
-                onClick = { if (enabled) onClick() },
-            ),
+            modifier = Modifier.matchParentSize().pointerInput(interaction) {
+                detectTapGestures(
+                    onPress = { at ->
+                        val press = PressInteraction.Press(at)
+                        interaction.emit(press)
+                        interaction.emit(if (tryAwaitRelease()) PressInteraction.Release(press) else PressInteraction.Cancel(press))
+                    },
+                    onLongPress = { hold?.invoke() },
+                    onTap = { if (on) tap() },
+                )
+            },
         )
     }
 }

@@ -1,5 +1,6 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.ui.components.isWebUrl
 import dev.claudefleet.mobile.model.relativeAgo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -240,7 +241,7 @@ fun SessionDetailsList(
             if (shown.isEmpty() && !state.loading) {
                 item { Quiet(if (state.events.isEmpty()) "No events recorded yet." else "Nothing in these filters.") }
             }
-            items(shown, key = { "event:${it.id}" }) { EventLine(it, state.nowSeconds) }
+            items(shown, key = { "event:${it.id}" }) { EventLine(it, state.nowSeconds, state.accountNames) }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
@@ -273,7 +274,8 @@ private fun Facts(row: SessionRow, branch: String?, now: Long, sessions: List<Se
         }
         row.contextPct?.let { Fact("Context", "${it.toInt()} %") }
         row.prUrl?.let { url ->
-            Fact("Pull request", url, onClick = { runCatching { uri.openUri(url) } })
+            // A link only for http(s) (review 12-08 w11-4); any other text is shown, not opened.
+            Fact("Pull request", url, onClick = if (isWebUrl(url)) ({ runCatching { uri.openUri(url) } }) else null)
         }
         ciFact(row)?.let { Fact("CI", it) }
         if (row.tags.isNotEmpty()) Fact("Tags", row.tags.joinToString(", "))
@@ -381,7 +383,7 @@ private fun TaskLine(task: FleetTask, state: SessionDetailsUiState, sessions: Li
 }
 
 @Composable
-private fun EventLine(event: SessionEvent, now: Long) {
+private fun EventLine(event: SessionEvent, now: Long, accountNames: Map<String, String> = emptyMap()) {
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Text(
             relativeTime(event.at, now) ?: "",
@@ -396,7 +398,8 @@ private fun EventLine(event: SessionEvent, now: Long) {
                 fontWeight = FontWeight.Bold,
                 color = if (eventCategory(event) == EventCategory.Errors) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
-            shortDetail(event.detail).takeIf { it.isNotEmpty() }?.let {
+            // An automatic switch in words, not its JSON (review w83-5).
+            (switchLine(event, accountNames::get) ?: shortDetail(event.detail)).takeIf { it.isNotEmpty() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

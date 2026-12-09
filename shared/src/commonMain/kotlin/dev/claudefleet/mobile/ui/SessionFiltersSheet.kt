@@ -254,7 +254,7 @@ fun SessionFiltersSheet(state: SessionsUiState, handlers: SessionFiltersHandlers
                     if (state.workAvailable) {
                         SwitchRow(
                             label = "Show archived",
-                            help = "Sessions put away with the desktop's Tidy-up — still running, hidden by default",
+                            help = "Sessions put away with Tidy up: still running, hidden by default",
                             checked = filters.showArchived,
                             onToggle = handlers.onToggleArchived,
                         )

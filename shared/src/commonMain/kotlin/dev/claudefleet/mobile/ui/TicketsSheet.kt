@@ -71,6 +71,8 @@ data class TicketsHandlers(
     val onConfirmResume: () -> Unit = {},
     val onCancelResume: () -> Unit = {},
     val onDismissError: () -> Unit = {},
+    /** Read the lists again after a failed read (review w53-7). */
+    val onRefresh: () -> Unit = {},
     val onOpenFilters: () -> Unit = {},
     val onCloseFilters: () -> Unit = {},
     val onToggleList: (TicketList) -> Unit = {},
@@ -146,7 +148,7 @@ fun TicketsSheet(
                 lead = if (state.shown != state.total) "${state.shown} of ${state.total}" else null,
                 modifier = Modifier.padding(bottom = 4.dp),
             )
-            ErrorBanner(state.error, onDismiss = handlers.onDismissError)
+            ErrorBanner(state.error, onDismiss = handlers.onDismissError, onRetry = handlers.onRefresh.takeIf { state.readFailed })
             InlineLoading(waiting = state.loading || state.busy)
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
                 state.found?.let { found ->

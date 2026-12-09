@@ -1,5 +1,10 @@
 package dev.claudefleet.mobile.model
 
+import dev.claudefleet.mobile.data.ConnectionStatus
+import dev.claudefleet.mobile.data.FleetState
+import dev.claudefleet.mobile.data.forbiddenAccountsIn
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -156,5 +161,30 @@ class ForbiddenAccountsTest {
         val l = dev.claudefleet.mobile.net.json.decodeFromString(HostLogin.serializer(), """{"account_uuid":"a","used_pct":5,"conflicted":true}""")
         assertTrue(l.conflicted)
         assertFalse(dev.claudefleet.mobile.net.json.decodeFromString(HostLogin.serializer(), """{"account_uuid":"a"}""").conflicted)
+    }
+
+    /**
+     * Review 12-08 w16-3: a row filed under another org (a host-qualified
+     * rule) still counts its project's own org, as the hub's
+     * `project_orgs_on` does.
+     */
+    @Test
+    fun a_rows_org_adds_to_the_projects_own_org_not_instead_of_it() {
+        val fleet = object : FleetState {
+            override val sessions = MutableStateFlow(emptyList<SessionRow>())
+            override val hosts = MutableStateFlow(emptyList<HostRow>())
+            override val projects = MutableStateFlow(listOf(ProjectRow(3, owner = "acme", repo = "api")))
+            override val status = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Connected(null))
+            override val hubVersion = MutableStateFlow<String?>(null)
+            override val sessionChanges = emptyFlow<Long>()
+            override val clockSkewSeconds = MutableStateFlow(0L)
+            override suspend fun refresh() {}
+            override val orgs = MutableStateFlow(OrgDirectory(rules = listOf(OrgRule(orgId = 1, owner = "acme"), OrgRule(orgId = 2, owner = "acme", hostAlias = "client-vm"))))
+            override val accountBlocks = MutableStateFlow(
+                listOf(AccountRow("x", forbiddenOrgIds = listOf(1)), AccountRow("y", forbiddenOrgIds = listOf(2))).associate { it.uuid to it.blocks() },
+            )
+        }
+        assertEquals(setOf("x", "y"), fleet.forbiddenAccountsIn(3, orgId = 2))
+        assertEquals(setOf("x"), fleet.forbiddenAccountsIn(3))
     }
 }

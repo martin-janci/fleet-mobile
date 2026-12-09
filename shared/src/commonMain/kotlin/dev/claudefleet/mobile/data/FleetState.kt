@@ -273,15 +273,18 @@ interface FleetState {
 /**
  * The accounts project [projectId] forbids, itself or through its org, from
  * the [FleetState.accountBlocks] this fleet already holds: the desktop's
- * `forbiddenOf` (account_limits.ts). The org is [orgId] when the caller knows
- * it (a session row's own), else the project's as [orgOfProject] reads it
- * from the org rules; where neither can tell, only the project's own blocks
- * count, and the hub still refuses.
+ * `forbiddenOf` (account_limits.ts). Both orgs count, as on the hub
+ * (`project_orgs_on`): the project's own as [orgOfProject] reads it from the
+ * org rules, and [orgId] when the caller knows it (a session row's own, which
+ * a host-qualified rule can make another org; review 12-08 w16-3). Where
+ * neither can tell, only the project's own blocks count, and the hub still
+ * refuses.
  */
 fun FleetState.forbiddenAccountsIn(projectId: Long?, orgId: Long? = null): Set<String> {
     if (projectId == null) return emptySet()
-    val org = orgId ?: projects.value.firstOrNull { it.id == projectId }?.let { orgs.value.orgOfProject(it) }
-    return forbiddenAccounts(accountBlocks.value, projectId, org)
+    val own = projects.value.firstOrNull { it.id == projectId }?.let { orgs.value.orgOfProject(it) }
+    val blocks = accountBlocks.value
+    return forbiddenAccounts(blocks, projectId, own) + (orgId?.takeIf { it != own }?.let { forbiddenAccounts(blocks, projectId, it) } ?: emptySet())
 }
 
 /** The defaults [FleetState] hands a fake: a hub without the work graph. */

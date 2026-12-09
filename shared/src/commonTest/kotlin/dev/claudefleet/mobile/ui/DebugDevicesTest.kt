@@ -399,6 +399,10 @@ class DebugDevicesTest {
             deviceMoves(AVD.copy(queuePlace = 1)),
         )
         assertEquals(listOf(DeviceMove.Boot), deviceMoves(SIM))
+        // Review 12-08 w55-3: one's own claim offers Release, never Wait in line.
+        assertFalse(DeviceMove.Queue in deviceMoves(AVD.copy(claimedByYou = true)))
+        assertTrue(DeviceMove.Release in deviceMoves(AVD.copy(claimedByYou = true)))
+        assertTrue("held by you" in deviceLine(AVD.copy(claimedByYou = true), 0))
         assertEquals(emptyList<DeviceMove>(), deviceMoves(PIXEL.copy(state = "unauthorized", ready = false)))
     }
 

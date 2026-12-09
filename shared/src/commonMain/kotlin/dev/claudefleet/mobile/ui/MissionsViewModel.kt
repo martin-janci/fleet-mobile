@@ -154,7 +154,10 @@ class MissionsViewModel(
                 .map { it is ConnectionStatus.Connected }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect { up -> if (up && local.value.open && local.value.loaded) read() }
+                // Every reader of the list (the Missions screen, Control's strip, the
+                // Inbox's waits, the badge), not only the open sheet: frames sent while
+                // the phone was away are not replayed (review w53-1). Quiet unless the sheet is open.
+                .collect { up -> if (up && local.value.loaded && state.value.available) read(quiet = !local.value.open) }
         }
         // A mission moves on the hub (a step taken, a grant signed on the
         // desktop): re-read what this phone has read, the open detail with

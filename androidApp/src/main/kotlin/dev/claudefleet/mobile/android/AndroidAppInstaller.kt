@@ -173,6 +173,9 @@ class AndroidAppInstaller(
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
+    override fun metered(): Boolean =
+        context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
+
     override fun openInstallPermission() {
         context.startActivity(
             Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))

@@ -64,6 +64,7 @@ private class FakeAgents(
     override suspend fun decide(id: Long, approve: Boolean): AgentAction {
         calls += "decide $id $approve"
         refuse?.let { throw it }
+        pending = pending.filterNot { it.id == id }
         return action(id).copy(state = if (approve) "approved" else "rejected")
     }
     override suspend fun revoke(id: Long) {
@@ -114,9 +115,10 @@ class AgentActionsTest {
         runCurrent()
         vm.approveAll(groups[0])?.join()
         runCurrent()
-        assertEquals(listOf("status", "decide 3 true", "decide 1 true"), agents.calls)
+        assertEquals(listOf("status", "decide 3 true", "decide 1 true", "status"), agents.calls, "and the list is read again (review w52-1)")
         assertEquals(listOf(2L), vm.state.value.pending.map { it.id })
-        assertEquals("Approved 2: they run within a minute.", vm.state.value.notices[3L])
+        // No row of the group is left: said above the cards (review w52-2).
+        assertEquals("Approved 2: they run within a minute.", vm.state.value.lastNotice)
     }
 
     @Test
@@ -132,9 +134,15 @@ class AgentActionsTest {
             AgentAction(id = 8, kind = "mcp_call", payload = "{}"),
         )
         val group = groupAgentActions(calls, calls.map { ActionAbout(id = it.id, group = "4:jira.jira_update_issue") }).single()
-        val agents = object : BuiltInAgentActions by FakeAgents(pending = calls) {
+        val fake = FakeAgents(pending = calls)
+        val agents = object : BuiltInAgentActions by fake {
             override suspend fun decide(id: Long, approve: Boolean): AgentAction =
-                if (id == 9L) AgentAction(id = 9, kind = "mcp_call", state = "approved") else throw HubError.Tool("E_INVALID_STATE", "superseded")
+                if (id == 9L) {
+                    fake.pending = fake.pending.filterNot { it.id == 9L }
+                    AgentAction(id = 9, kind = "mcp_call", state = "approved")
+                } else {
+                    throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                }
         }
         val vm = AgentActionsViewModel(AgentsFleet(withAgents), agents, backgroundScope, canWrite = true)
         runCurrent()
@@ -335,6 +343,14 @@ class AgentActionsTest {
         assertTrue(agents.calls.isEmpty())
     }
 
+    /** Review w52-3: what an action posts is readable before Approve. */
+    @Test
+    fun an_actions_body_is_what_it_will_post() {
+        assertEquals("x", dev.claudefleet.mobile.model.actionBody(action()))
+        assertNull(dev.claudefleet.mobile.model.actionBody(action(payload = "{}")))
+        assertNull(dev.claudefleet.mobile.model.actionBody(action(payload = "not json")))
+    }
+
     @Test
     fun approve_answers_and_takes_the_row_out() = runTest {
         val agents = FakeAgents()
@@ -346,9 +362,49 @@ class AgentActionsTest {
         assertTrue(vm.state.value.canAnswer)
         vm.approve(action())
         runCurrent()
-        assertEquals(listOf("status", "decide 7 true"), agents.calls)
+        assertEquals(listOf("status", "decide 7 true", "status"), agents.calls)
         assertTrue(vm.state.value.pending.isEmpty())
-        assertEquals("Approved: it runs within a minute.", vm.state.value.notices[7])
+        assertEquals("Approved: it runs within a minute.", vm.state.value.lastNotice)
+    }
+
+    /** Reviews w52-1, w52-4: answered on another device, the card goes and says so; Pause all is named. */
+    @Test
+    fun an_action_answered_elsewhere_leaves_and_pause_all_is_named() = runTest {
+        val agents = FakeAgents(pending = listOf(action(7), action(8)))
+        val vm = AgentActionsViewModel(AgentsFleet(withAgents), agents, backgroundScope, canWrite = true)
+        runCurrent()
+        vm.refresh()
+        runCurrent()
+        agents.refuse = HubError.Tool("E_INVALID_STATE", "action 7 is already approved")
+        vm.approve(action(7))
+        runCurrent()
+        assertEquals(listOf(8L), vm.state.value.pending.map { it.id })
+        // No device is named: it may be this phone's own answer, lost on the way back (review w98-4).
+        assertEquals("Already approved.", vm.state.value.lastNotice)
+        assertNull(vm.state.value.notices[7L])
+        agents.refuse = null
+        vm.approve(action(8), paused = true)
+        runCurrent()
+        assertEquals("Approved: it runs when automation resumes (Pause all is on).", vm.state.value.lastNotice)
+    }
+
+    /** Review w98-4: an action the hub expired leaves saying nothing ran, not that someone answered it. */
+    @Test
+    fun an_expired_action_leaves_saying_nothing_ran() = runTest {
+        val agents = FakeAgents(pending = listOf(action(7), action(8)))
+        val vm = AgentActionsViewModel(AgentsFleet(withAgents), agents, backgroundScope, canWrite = true)
+        runCurrent()
+        vm.refresh()
+        runCurrent()
+        agents.refuse = HubError.Tool("E_INVALID_STATE", "action 7 is already expired")
+        vm.approve(action(7))
+        runCurrent()
+        assertEquals(listOf(8L), vm.state.value.pending.map { it.id })
+        assertEquals("This action expired; nothing ran.", vm.state.value.lastNotice)
+        agents.refuse = HubError.Tool("E_NOTFOUND", "no action 8")
+        vm.reject(action(8))
+        runCurrent()
+        assertEquals("It is gone.", vm.state.value.lastNotice)
     }
 
     @Test

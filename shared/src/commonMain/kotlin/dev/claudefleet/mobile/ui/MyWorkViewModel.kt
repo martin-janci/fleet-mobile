@@ -122,6 +122,9 @@ data class MyWorkUiState(
     val rulesAvailable: Boolean = false,
     val rulesOpen: Boolean = false,
     val rules: List<WorkRule> = emptyList(),
+    /** The rules are being read; [rulesError] the read failed (review w53-9): drawn in the Rules sheet. */
+    val rulesLoading: Boolean = false,
+    val rulesError: String? = null,
     /**
      * Tasks the hub hid as archived under these filters (`archived_hidden`):
      * what the *N archived tasks hidden · Show archived* row at the end of
@@ -226,6 +229,8 @@ class MyWorkViewModel(
         val reviewCount: Int = 0,
         val rulesOpen: Boolean = false,
         val rules: List<WorkRule> = emptyList(),
+        val rulesLoading: Boolean = false,
+        val rulesError: String? = null,
         val collapsed: Set<String> = emptySet(),
         /** Bumped by every re-read that replaces the list; what a *Load more* answer is checked against. */
         val generation: Long = 0,
@@ -488,7 +493,8 @@ class MyWorkViewModel(
     }
 
     fun toggleSearch() {
-        val open = !local.value.searchOpen
+        // The field shows for a remembered query too: the first ✕ closes and clears it (review w53-8).
+        val open = !(local.value.searchOpen || local.value.filters.query != null)
         local.update { it.copy(searchOpen = open) }
         if (!open && local.value.filters.query != null) setQuery("")
     }
@@ -539,16 +545,19 @@ class MyWorkViewModel(
 
     fun openRules(): Job? {
         if (!fleet.capabilities.value.has(WORK, RULES)) return null
-        local.update { it.copy(rulesOpen = true) }
+        // Rules stacks on nothing: the Filters sheet closes under it (review w53-9).
+        local.update { it.copy(rulesOpen = true, filtersOpen = false, rulesLoading = true, rulesError = null) }
         return scope.launch {
             try {
                 val rules = actions.rules()
-                local.update { it.copy(rules = rules) }
+                local.update { it.copy(rules = rules, rulesLoading = false) }
             } catch (e: CancellationException) {
+                local.update { it.copy(rulesLoading = false) }
                 throw e
             } catch (t: Throwable) {
                 if (t is HubError.Tool && t.isUnknownAction()) fleet.actionMissing(WORK, RULES)
-                local.update { it.copy(error = friendlyWork(t)) }
+                // In the sheet, where it can be read, not under it (review w53-9).
+                local.update { it.copy(rulesLoading = false, rulesError = friendlyWork(t).line()) }
             }
         }
     }
@@ -718,6 +727,8 @@ class MyWorkViewModel(
             rulesAvailable = caps.has(WORK, RULES),
             rulesOpen = l.rulesOpen,
             rules = l.rules,
+            rulesLoading = l.rulesLoading,
+            rulesError = l.rulesError,
             archivedHidden = page?.archivedHidden ?: 0,
             canCreateTask = canWrite && connected && caps.has(WORK_LINK, CREATE),
             newTaskOpen = l.newTaskOpen,

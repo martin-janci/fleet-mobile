@@ -479,7 +479,7 @@ private fun DeviceBlockCard(block: UiBlock.Device) {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (t: Throwable) {
-                            shotError = friendly(t).body.ifBlank { "The screenshot failed." }
+                            shotError = friendly(t).line().ifBlank { "The screenshot failed." }
                         } finally {
                             shooting = false
                         }

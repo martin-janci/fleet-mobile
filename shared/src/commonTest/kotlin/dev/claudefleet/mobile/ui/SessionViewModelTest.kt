@@ -339,6 +339,7 @@ private class FakeActions : SessionActions {
     var headroom = Headroom()
     val headroomAsked = mutableListOf<Pair<String, String?>>()
     val headroomProjects = mutableListOf<Long?>()
+    val headroomModels = mutableListOf<String?>()
     val restartedUnder = mutableListOf<String>()
     val restartedOverLimit = mutableListOf<String>()
 
@@ -403,9 +404,14 @@ private class FakeActions : SessionActions {
     override suspend fun accountHeadroom(hostAlias: String, profile: String?): Headroom =
         accountHeadroomIn(hostAlias, profile, null)
 
-    override suspend fun accountHeadroomIn(hostAlias: String, profile: String?, projectId: Long?): Headroom {
+    override suspend fun accountHeadroomIn(hostAlias: String, profile: String?, projectId: Long?): Headroom =
+        accountHeadroomFor(hostAlias, profile, projectId, null)
+
+    /** The widest overload, so a call that drops the model or the project is seen (review w71-1). */
+    override suspend fun accountHeadroomFor(hostAlias: String, profile: String?, projectId: Long?, model: String?): Headroom {
         headroomAsked += hostAlias to profile
         headroomProjects += projectId
+        headroomModels += model
         return headroom
     }
 
@@ -751,8 +757,11 @@ class SessionViewModelTest {
         actions.readFails = HubError.Tool("E_NOTFOUND", "session 42 is gone")
         vm.refresh().join()
         runCurrent()
-        assertEquals("E_NOTFOUND: session 42 is gone", vm.state.value.error?.details)
-        assertFalse(vm.state.value.errorFromSend, "a read's failure is not the composer's")
+        // Review w34-1: the read no longer takes the send's failure away from the box;
+        // its own failure is the header's ([SessionUiState.readError]).
+        assertEquals("E_NOTFOUND: session 42 is gone", vm.state.value.readError?.details)
+        assertEquals("E_BUSY: the session is mid-turn", vm.state.value.error?.details)
+        assertTrue(vm.state.value.errorFromSend, "the send's failure stays by the composer")
     }
 
     @Test
@@ -3842,6 +3851,38 @@ class SessionViewModelTest {
         assertFalse(vm.state.value.canLoadOlder, "the widest window is read once")
     }
 
+    /** Review w98-6: "Cannot reach the hub" for an action that never left goes once the stream is back; "may have gone through" stays. */
+    @Test
+    fun an_action_that_never_left_loses_its_banner_on_reconnect() = runTest {
+        val fake = FakeActions()
+        var fail: Throwable = HubError.Transport(ConnectException())
+        val actions = object : SessionActions by fake {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming): QueuePromptResult = throw fail
+        }
+        val fleet = FakeFleetState(tools = setOf("queue_prompt", "queued_prompts"))
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy").join()
+        runCurrent()
+        assertEquals("Cannot reach the hub", vm.state.value.error?.title)
+        fleet.status.value = ConnectionStatus.Offline("not connected")
+        runCurrent()
+        fleet.status.value = ConnectionStatus.Connected("0.9.3")
+        runCurrent()
+        assertNull(vm.state.value.error, "nothing ran, and the hub answers again")
+
+        fail = HubError.Tool("E_SSH_TIMEOUT", "timed out")
+        vm.sendLater("deploy").join()
+        runCurrent()
+        val kept = vm.state.value.error
+        assertNotNull(kept)
+        fleet.status.value = ConnectionStatus.Offline("not connected")
+        runCurrent()
+        fleet.status.value = ConnectionStatus.Connected("0.9.3")
+        runCurrent()
+        assertEquals(kept, vm.state.value.error, "one that may have run is the person's to check")
+    }
+
     @Test
     fun a_conversation_with_nothing_older_offers_no_load_older() = runTest {
         val actions = FakeActions()
@@ -4292,6 +4333,50 @@ class SessionViewModelTest {
      * the first send's `client_msg_id`, which the hub replays when the first
      * one landed.
      */
+    /** Review w92-1: a "may have gone through" card goes once a read shows the prompt did. */
+    @Test
+    fun a_may_have_run_card_goes_once_the_conversation_shows_the_prompt() = runTest {
+        val actions = FakeActions()
+        actions.sendFails = HubError.Tool("E_SSH_TIMEOUT", "ssh timed out after 10s")
+        val vm = SessionViewModel(ID, FakeFleetState(), actions, backgroundScope, keepNotSent = true)
+        vm.onDraftChange("open the PR and deploy")
+        vm.send().join()
+        runCurrent()
+        assertTrue(vm.state.value.notSent!!.mayHaveRun)
+
+        actions.answer = Conversation(turns = listOf(ConvTurn(prompt = "open the PR and deploy")))
+        vm.refresh().join()
+        runCurrent()
+        assertNull(vm.state.value.notSent, "it went through: no Retry to type it twice")
+    }
+
+    /** Review w98-2: Load older bringing in an earlier copy of the words is not a landing. */
+    @Test
+    fun load_older_with_an_earlier_copy_of_a_may_have_run_prompt_keeps_the_card() = runTest {
+        val actions = FakeActions()
+        actions.answer = Conversation(turns = listOf(ConvTurn(prompt = "go on", at = "t3")), truncated = true)
+        actions.sendFails = HubError.Tool("E_SSH_TIMEOUT", "ssh timed out after 10s")
+        val vm = SessionViewModel(ID, FakeFleetState(), actions, backgroundScope, keepNotSent = true)
+        vm.load().join()
+        runCurrent()
+        vm.onDraftChange("go on")
+        vm.send().join()
+        runCurrent()
+        assertEquals(1, vm.state.value.notSent!!.seen)
+
+        actions.answer = Conversation(turns = listOf(ConvTurn(prompt = "go on", at = "t1"), ConvTurn(prompt = "b", at = "t2"), ConvTurn(prompt = "go on", at = "t3")))
+        vm.loadOlder().join()
+        runCurrent()
+        vm.refresh().join()
+        runCurrent()
+        assertNotNull(vm.state.value.notSent, "an older \"go on\" is not the one that may have gone through")
+
+        actions.answer = Conversation(turns = actions.answer.turns + ConvTurn(prompt = "go on", at = "t4"))
+        vm.refresh().join()
+        runCurrent()
+        assertNull(vm.state.value.notSent, "a new one is")
+    }
+
     @Test
     fun a_send_that_may_have_run_says_so_and_retry_reuses_its_id() = runTest {
         val actions = FakeActions()
@@ -4881,6 +4966,68 @@ class SessionViewModelTest {
         assertEquals(listOf(1L, 2L), actions.cancelled)
     }
 
+    /** Review w92-4: a take-back whose answer was lost, then "not found", puts the words back. */
+    @Test
+    fun a_take_back_whose_answer_was_lost_puts_the_words_back() = runTest {
+        val fake = FakeActions()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuedPrompts(sessionId: Long, cancel: Long?): List<QueuedPrompt> {
+                if (cancel != null && lose) {
+                    lose = false
+                    fake.queuedPrompts(sessionId, cancel)
+                    throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                }
+                if (cancel != null) throw HubError.Tool("E_NOTFOUND", "no prompt 1 is waiting")
+                return fake.queuedPrompts(sessionId, null)
+            }
+        }
+        val vm = SessionViewModel(ID, FakeFleetState(tools = setOf("queue_prompt", "queued_prompts")), actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy it").join()
+        runCurrent()
+        vm.cancelQueued(1).join()
+        runCurrent()
+        assertNotNull(vm.state.value.error)
+        vm.cancelQueued(1).join()
+        runCurrent()
+        assertEquals("deploy it", vm.state.value.draft)
+        // Review w98-3: the hub's list drops a prompt taken back and one typed
+        // alike, so the phone does not claim which it was.
+        assertEquals(
+            "No longer waiting: taken back, or it went out. It is in the box; check the conversation before sending it again.",
+            vm.state.value.sendLaterNotice,
+        )
+    }
+
+    /** Review w98-3: after a lost take-back, a prompt the list shows as failed is said as failed. */
+    @Test
+    fun a_lost_take_back_of_a_prompt_whose_typing_failed_says_so() = runTest {
+        val fake = FakeActions()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuedPrompts(sessionId: Long, cancel: Long?): List<QueuedPrompt> {
+                if (cancel != null && lose) {
+                    lose = false
+                    throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                }
+                if (cancel != null) throw HubError.Tool("E_NOTFOUND", "no prompt 1 is waiting")
+                val rows = fake.queuedPrompts(sessionId, null)
+                return if (lose) rows else rows.map { it.copy(failedAt = 7, error = "pane gone") }
+            }
+        }
+        val vm = SessionViewModel(ID, FakeFleetState(tools = setOf("queue_prompt", "queued_prompts")), actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy it").join()
+        runCurrent()
+        vm.cancelQueued(1).join()
+        runCurrent()
+        vm.cancelQueued(1).join()
+        runCurrent()
+        assertEquals("deploy it", vm.state.value.draft)
+        assertEquals("It did not go in: typing it failed. It is in the box to edit.", vm.state.value.sendLaterNotice)
+    }
+
     @Test
     fun a_take_back_after_it_went_out_says_so() = runTest {
         val gone = object : SessionActions by FakeActions() {
@@ -4943,6 +5090,31 @@ class SessionViewModelTest {
         runCurrent()
         assertEquals(1, accepted)
         assertEquals(listOf("go"), actions.queuedSent)
+    }
+
+    /**
+     * Review w34-1: a read (a working row's frames fire one a second) no longer
+     * wipes an action's failure; a read's own failure is the empty state's.
+     */
+    @Test
+    fun a_read_after_a_failed_action_leaves_its_failure_up() = runTest {
+        val refusing = object : SessionActions by FakeActions() {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming): QueuePromptResult =
+                throw HubError.Tool("E_INVALID", "no")
+        }
+        val vm = SessionViewModel(ID, FakeFleetState(tools = setOf("queue_prompt", "queued_prompts")), refusing, backgroundScope)
+        runCurrent()
+        vm.sendLater("keep me", SendLaterTiming()).join()
+        runCurrent()
+        val failure = vm.state.value.error
+        assertNotNull(failure)
+        vm.refresh().join()
+        runCurrent()
+        assertEquals(failure, vm.state.value.error, "the read left the action's failure up")
+        assertNull(vm.state.value.readError, "and is not a read failure")
+        vm.dismissError()
+        runCurrent()
+        assertNull(vm.state.value.error)
     }
 
     // ---- Control's queued composer (Control review F4/F19) ----
@@ -5221,13 +5393,17 @@ class SessionViewModelTest {
                 logins = listOf(HostLogin("work", "acc-a", 100.0), HostLogin("spare", "acc-b", 10.0), HostLogin("team", "acc-c", 60.0)),
             )
         }
-        val fleet = switchFleet().apply { accountBlocks.value = listOf(AccountRow("acc-b", forbiddenProjectIds = listOf(1))).associate { it.uuid to it.blocks() } }
+        val fleet = switchFleet().apply {
+            accountBlocks.value = listOf(AccountRow("acc-b", forbiddenProjectIds = listOf(1))).associate { it.uuid to it.blocks() }
+            sessions.value = sessions.value.map { it.copy(launchModel = "opus") }
+        }
         val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
         runCurrent()
         vm.proposeSwitch().join()
         runCurrent()
         assertEquals(HostLogin("team", "acc-c", 60.0), vm.state.value.switchTarget)
         assertEquals(listOf<Long?>(1), actions.headroomProjects, "the hub is told the project too")
+        assertEquals(listOf<String?>("opus"), actions.headroomModels, "and the session's model (review w71-1)")
     }
 
     @Test
@@ -5560,6 +5736,69 @@ class SessionViewModelTest {
         vm.send().join()
         runCurrent()
         assertTrue(ids[2] != ids[0], "new words are a new send")
+    }
+
+    /** Review w54-4: Send later pressed again after a lost answer repeats the first call: its id and its time. */
+    @Test
+    fun send_later_again_after_a_lost_answer_repeats_the_first_call() = runTest {
+        val fake = FakeActions()
+        val calls = mutableListOf<Pair<String, SendLaterTiming>>()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming, clientMsgId: String): QueuePromptResult {
+                calls += clientMsgId to timing
+                if (lose) throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                return fake.queuePrompt(sessionId, prompt, timing)
+            }
+        }
+        val fleet = FakeFleetState(tools = setOf("queue_prompt", "queued_prompts"))
+        fleet.capabilities.value = fleet.capabilities.value.copy(
+            tools = fleet.capabilities.value.tools,
+            params = mapOf("queue_prompt" to setOf("session_id", "prompt", "client_msg_id", "not_before")),
+        )
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 5_000)).join()
+        runCurrent()
+        lose = false
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 5_060)).join()
+        runCurrent()
+        assertEquals(2, calls.size)
+        assertEquals(calls[0], calls[1], "the same id and the first time")
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 9_000)).join()
+        runCurrent()
+        assertTrue(calls[2].first != calls[0].first, "answered: the next is a new send")
+    }
+
+    /** Review w98-1: after a lost "In an hour", choosing Tomorrow is a new press with the new time. */
+    @Test
+    fun send_later_with_another_choice_after_a_lost_answer_is_a_new_send() = runTest {
+        val fake = FakeActions()
+        val calls = mutableListOf<Pair<String, SendLaterTiming>>()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming, clientMsgId: String): QueuePromptResult {
+                calls += clientMsgId to timing
+                if (lose) throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                return fake.queuePrompt(sessionId, prompt, timing)
+            }
+        }
+        val fleet = FakeFleetState(tools = setOf("queue_prompt", "queued_prompts"))
+        fleet.capabilities.value = fleet.capabilities.value.copy(
+            tools = fleet.capabilities.value.tools,
+            params = mapOf("queue_prompt" to setOf("session_id", "prompt", "client_msg_id", "not_before")),
+        )
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 5_000), sendLaterChoiceKey(SendLaterWhen.InAnHour, "")).join()
+        runCurrent()
+        lose = false
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 90_000), sendLaterChoiceKey(SendLaterWhen.Tomorrow, "")).join()
+        runCurrent()
+        assertEquals(2, calls.size)
+        assertTrue(calls[1].first != calls[0].first, "another choice is a new send")
+        assertEquals(90_000L, calls[1].second.notBefore, "with the time the person chose now")
+        assertTrue(sendLaterChoiceKey(SendLaterWhen.At, "18:30") != sendLaterChoiceKey(SendLaterWhen.At, "19:00"), "the At clock is part of the choice")
     }
 }
 

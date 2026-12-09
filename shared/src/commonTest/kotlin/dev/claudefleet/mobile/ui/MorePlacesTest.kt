@@ -274,10 +274,14 @@ class MorePlacesTest {
         )
         assertEquals("No host with this account is online.", limitsNote(ok.copy(status = "no_online_host", usage = null), now))
         assertEquals(
-            "Refreshing its login · meters from 3 h ago.",
+            "Not re-read until Claude runs on its host again (its access token lapsed) · meters from 3 h ago.",
             limitsNote(ok.copy(status = "access_token_expired", fetchedAt = now - 3 * 3_600), now),
         )
         assertEquals("Could not read the limits · meters from 3 h ago.", limitsNote(ok.copy(status = "something_new", fetchedAt = now - 3 * 3_600), now))
+        // Review 12-08 w15-4: never polled, so no "Not read yet." under them.
+        assertTrue(hasNoUsageWindows("apikey-1f2e"))
+        assertTrue(hasNoUsageWindows("setuptoken-9a"))
+        assertFalse(hasNoUsageWindows("0b6c2d1e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"))
     }
 
     @Test

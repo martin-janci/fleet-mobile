@@ -64,7 +64,7 @@ class ReviewRequestsViewModel(
                 throw e
             } catch (e: Throwable) {
                 // The person's words, not the hub's raw error.
-                _state.update { it.copy(busy = it.busy - r.id, notices = it.notices + (r.id to friendly(e).body)) }
+                _state.update { it.copy(busy = it.busy - r.id, notices = it.notices + (r.id to friendly(e).line())) }
             }
         }
     }

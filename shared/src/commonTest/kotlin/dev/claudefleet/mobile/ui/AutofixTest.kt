@@ -252,4 +252,18 @@ class AutofixTest {
         assertEquals("Bind Control to you", f.fix?.summary)
         assertEquals(listOf("person_id is null"), f.evidence)
     }
+
+    /** Review w87-2: a sign-in finding names the subject session's profile, else the host's login. */
+    @Test
+    fun a_sign_in_finding_names_the_sessions_login() {
+        val action = dev.claudefleet.mobile.model.AutofixAction("login", "mercury")
+        val hosts = listOf(HostRow(alias = "mercury", reachable = true))
+        val sessions = listOf(SessionRow(id = 7, tmuxName = "s7", hostAlias = "mercury", claudeProfile = "work"))
+        val ofSession = AutofixFinding(id = 1, subject = "session:7", action = action)
+        assertEquals("work", autofixLogin(ofSession, sessions, hosts)?.profile)
+        assertEquals("mercury", autofixLogin(ofSession, sessions, hosts)?.host)
+        assertEquals(null, autofixLogin(ofSession.copy(subject = "host:mercury"), sessions, hosts)?.profile)
+        assertEquals(null, autofixLogin(ofSession.copy(action = null), sessions, hosts))
+        assertEquals(null, autofixLogin(ofSession, sessions, emptyList()))
+    }
 }

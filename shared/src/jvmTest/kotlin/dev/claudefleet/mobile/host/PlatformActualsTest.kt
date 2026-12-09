@@ -18,6 +18,19 @@ import kotlin.test.assertTrue
 class PlatformActualsTest {
 
     /**
+     * The may-have-run table Android ships is the one jvmTest exercises
+     * (review 12-08 w71-5): `jvmTest` links `jvmMain`'s copy, so the two
+     * files are held equal, comments aside.
+     */
+    @Test
+    fun the_android_never_sent_table_is_the_tested_jvm_one() {
+        val android = Repo.file("shared/src/androidMain/kotlin/dev/claudefleet/mobile/net/NeverSent.android.kt").readText()
+        val jvm = Repo.file("shared/src/jvmMain/kotlin/dev/claudefleet/mobile/net/NeverSent.jvm.kt").readText()
+        fun body(code: String) = withoutComments(code).lines().map { it.trim() }.filter { it.isNotEmpty() }
+        assertEquals(body(jvm), body(android))
+    }
+
+    /**
      * Every throwable a secure store raises is a `SecretsUnavailable`.
      *
      * `explain()` repeats the message of exactly three throwable types and

@@ -20,6 +20,9 @@ interface AlertPoster {
     /** A routine run failed (the matrix's Routine failed row); a platform that cannot say it says nothing. */
     fun postRoutine(alert: RoutineFailedAlert) {}
 
+    /** The run no longer fails (a retry took, a Pause): its notification comes down (reviews w58-4, w85-3). */
+    fun withdrawRoutine(runId: Long) {}
+
     /** A mission waits on a person (gap plan G5.7); a platform that cannot say it says nothing. */
     fun postMission(alert: MissionWaitAlert) {}
 
@@ -195,7 +198,9 @@ class NeedsYouCheck(
         } catch (_: Exception) {
             null
         } ?: return
-        val (alerts, after) = routineFailedAlerts(prefs.readRoutineSeen(), failing)
+        val before = prefs.readRoutineSeen()
+        val (alerts, after) = routineFailedAlerts(before, failing)
+        routineFailedResolved(before, failing).forEach(poster::withdrawRoutine)
         if (prefs.notifyAllows(ROUTINE_FAILED_REASON)) alerts.forEach(poster::postRoutine)
         prefs.writeRoutineSeen(after)
     }

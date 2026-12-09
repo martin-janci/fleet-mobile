@@ -58,6 +58,24 @@ class FriendlyTest {
         assertEquals("May have gone through", friendlyWrite(HubError.Tool("E_SSH_TIMEOUT", "x")).title)
     }
 
+    /** Review 12-08 w34-6: an answer this build cannot decode is not "Cannot reach the hub". */
+    @Test
+    fun an_unreadable_answer_is_not_a_network_failure() {
+        val f = friendly(HubError.Transport(kotlinx.serialization.SerializationException("null for a non-null field")))
+        assertEquals("The hub's answer couldn't be read", f.title)
+        assertEquals("Cannot reach the hub", friendly(HubError.Transport(IllegalStateException("x"))).title)
+    }
+
+    /** Review 12-08 w33-4: a failed Add host over SSH is not "refused", and ssh's reason picks the step. */
+    @Test
+    fun a_failed_probe_says_the_host_could_not_be_reached_and_what_to_do() {
+        val details = buildJsonObject { put("ssh_failure", buildJsonObject { put("kind", "host_key_unknown") }) }
+        val f = friendly(HubError.Tool("E_PROBE", "ssh mercury: host key not in known_hosts; exited Some(255): …", details))
+        assertEquals("Couldn't reach the host over SSH", f.title)
+        assertTrue("known_hosts" in f.body)
+        assertEquals("Couldn't reach the host over SSH", friendly(HubError.Tool("E_PROBE", "log text")).title)
+    }
+
     @Test
     fun transport_and_unknown_throwables_keep_the_token_rule() {
         val f = friendly(RuntimeException("Bearer abc123"))
@@ -161,5 +179,18 @@ class FriendlyTest {
         assertEquals("That account is at its limit", bare.title)
         assertFalse("Account," in bare.body, "no field named that this screen may not have")
         assertFalse(canStartAnyway(HubError.Tool("E_ACCOUNT_LIMIT", "x")))
+    }
+
+    /** Review w34-5: a one-line notice keeps both halves, and never points at a Details it lacks. */
+    @Test
+    fun a_one_line_notice_keeps_the_subject_and_the_hubs_words() {
+        assertEquals(
+            "This host is offline. It answers again once it is back.",
+            Friendly("This host is offline", "It answers again once it is back.", isError = true).line(),
+        )
+        assertEquals(
+            "The hub answered oddly: HTTP 502",
+            Friendly("The hub answered oddly", "The hub's reply is under Details.", isError = true, details = "HTTP 502").line(),
+        )
     }
 }

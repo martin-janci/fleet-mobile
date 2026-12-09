@@ -287,6 +287,24 @@ class MyWorkViewModelTest {
         assertEquals(WorkTreeFilters(), actions.treeCalls.last().filters)
     }
 
+    /** A saved view's query opens the field; the first ✕ closes it and clears the query (review w53-8). */
+    @Test
+    fun the_first_close_clears_a_search_a_saved_view_brought() = runTest {
+        val actions = FakeWorkActions().answeringTree()
+        val vm = myWork(actions = actions)
+        vm.attach()
+        runCurrent()
+
+        vm.applyView(WorkView(1, "Login", WorkTreeFilters(query = "login"), 1))
+        runCurrent()
+        assertTrue(vm.state.value.searchOpen)
+        vm.toggleSearch()
+        advanceTimeBy(MyWorkViewModel.QUERY_DEBOUNCE_MS + 1)
+        runCurrent()
+        assertFalse(vm.state.value.searchOpen)
+        assertEquals(null, vm.state.value.filters.query)
+    }
+
     /** A chip names its org and tracker the way the page does, and its ✕ clears only that filter. */
     @Test
     fun a_chip_names_the_pages_org_and_clears_only_itself() = runTest {

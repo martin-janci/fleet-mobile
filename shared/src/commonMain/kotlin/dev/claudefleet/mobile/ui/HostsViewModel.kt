@@ -136,7 +136,9 @@ class HostsViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            local.update { Local(error = friendly(t), checking = it.checking, listFailed = true) }
+            // Offline, the HubBanner already says so: no second banner (review 12-08 w34-3).
+            val offline = fleet.status.value !is ConnectionStatus.Connected
+            local.update { Local(error = if (offline) null else friendly(t), checking = it.checking, listFailed = true) }
         }
     }
 

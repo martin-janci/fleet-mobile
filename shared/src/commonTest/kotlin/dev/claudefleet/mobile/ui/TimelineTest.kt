@@ -3,6 +3,7 @@ package dev.claudefleet.mobile.ui
 import dev.claudefleet.mobile.model.SessionEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** The timeline's categories, held to the desktop's `timeline.ts`. */
 class TimelineTest {
@@ -46,5 +47,25 @@ class TimelineTest {
         assertEquals("abcd…", shortDetail("abcdefgh", max = 5))
         assertEquals("", shortDetail(null))
         assertEquals("turn done", kindLabel("turn_done"))
+    }
+
+    /** Review w83-5: an automatic switch reads in words, under Ops; a failure under Errors. */
+    @Test
+    fun an_automatic_switch_reads_in_words() {
+        val names = mapOf("aaaa1111-x" to "personal", "bbbb2222-y" to "ada@example.com")
+        val ok = e(
+            "account_switched",
+            """{"reason":"limit","continue":true,"from_account":"aaaa1111-x","to_account":"bbbb2222-y","profile":"work","used_pct":30}""",
+        )
+        assertEquals(EventCategory.Ops, eventCategory(ok))
+        assertEquals("Now on work (ada@example.com) · personal ran out · 70% left · told to continue", switchLine(ok, names::get))
+        val out = e("account_switched", """{"reason":"signed_out","from_account":"aaaa1111-x","to_account":"bbbb2222-y"}""")
+        assertEquals("Now on ada@example.com · personal is signed out", switchLine(out, names::get))
+        val failed = e("account_switch_failed", """{"from_account":"aaaa1111-x","to_account":"cccc3333-z","error":"E_SSH"}""")
+        assertEquals(EventCategory.Errors, eventCategory(failed))
+        assertEquals("personal ran out · switching to cccc3333 failed (E_SSH); it stays paused", switchLine(failed, names::get))
+        assertNull(switchLine(e("account_switched", "not json")))
+        assertNull(switchLine(e("turn_done", "{}")))
+        assertEquals("Switched account automatically", kindLabel("account_switched"))
     }
 }

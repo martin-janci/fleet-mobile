@@ -10,6 +10,7 @@ import dev.claudefleet.mobile.epochSeconds
 import dev.claudefleet.mobile.utcOffsetSeconds
 import dev.claudefleet.mobile.model.Headroom
 import dev.claudefleet.mobile.model.HostLogin
+import dev.claudefleet.mobile.model.LoginTarget
 import dev.claudefleet.mobile.model.QueuedPrompt
 import dev.claudefleet.mobile.model.SendLaterTiming
 import dev.claudefleet.mobile.model.SessionRow
@@ -60,9 +61,11 @@ import dev.claudefleet.mobile.ui.theme.OrbitTokens
 class SessionLaterHost(
     /**
      * The prompt and when it goes (gap plan G5.5); a plain [SendLaterTiming] is "when idle".
-     * The third argument runs once the hub has accepted it, never on a refusal (review w22-3).
+     * The third argument is the choice that made the timing ([sendLaterChoiceKey]), so a retry
+     * after a lost answer is the same press only for the same choice (review w98-1).
+     * The fourth runs once the hub has accepted it, never on a refusal (review w22-3).
      */
-    val onSendLater: (String, SendLaterTiming, () -> Unit) -> Unit = { _, _, _ -> },
+    val onSendLater: (String, SendLaterTiming, String, () -> Unit) -> Unit = { _, _, _, _ -> },
     val onLoadQueued: () -> Unit = {},
     val onCancelQueued: (Long) -> Unit = {},
     val onDismissNotice: () -> Unit = {},
@@ -74,12 +77,21 @@ class SessionLaterHost(
     val limitResetsAt: Long? = null,
     /** An account uuid's label from `list_accounts`; null when the hub named none. */
     val accountName: (String) -> String? = { null },
+    /**
+     * The session's own login, when fleet knows it is signed out: Sign in again
+     * from the card, as the desktop's LimitActions has it (review w87-1).
+     */
+    val signInTarget: LoginTarget? = null,
 )
 
 const val LIMIT_CARD_TAG = "session.limit"
 const val LIMIT_SWITCH_TAG = "session.limit.switch"
 const val LIMIT_CONFIRM_TAG = "session.limit.confirm"
 const val LIMIT_WAIT_TAG = "session.limit.wait"
+const val LIMIT_SIGN_IN_TAG = "session.limit.signIn"
+
+/** Where a signed-out login is signed in again when this phone cannot (reviews w87-1, w87-2). */
+fun signInElsewhereLine(host: String): String = "Sign it in again under More › Hosts › $host › Logins, or on the desktop."
 const val SEND_LATER_FIELD_TAG = "session.sendLater.field"
 
 /** "Wait · resets in 2 h": the Wait button; null when the reading has no reset. */
@@ -141,11 +153,22 @@ internal fun LimitCard(state: SessionUiState, host: SessionLaterHost, modifier: 
                             Text("Switch account")
                         }
                     }
+                    // A signed-out login is signed in again here where the hub offers it (review w87-1).
+                    val signIn = host.signInTarget?.takeIf { signedOut }?.let { signInFor(it) }
+                    if (signIn != null) {
+                        OutlinedButton(onClick = signIn, modifier = Modifier.testTag(LIMIT_SIGN_IN_TAG)) { Text("Sign in again") }
+                    }
                     // Waiting does not sign a login back in.
                     val resets = host.limitResetsAt.takeIf { !signedOut }
                     waitLabel(resets, state.nowSeconds)?.let { label ->
                         TextButton(onClick = { if (resets != null) host.onWait(resets) }, modifier = Modifier.testTag(LIMIT_WAIT_TAG)) { Text(label) }
                     }
+                }
+            }
+            // Where this phone cannot sign it in, say where it can be (review w87-1).
+            if (signedOut && target == null && host.signInTarget?.let { signInFor(it) } == null) {
+                state.session?.hostAlias?.let { alias ->
+                    Text(signInElsewhereLine(alias), style = Fleet.type.textXs, color = o.fgMuted)
                 }
             }
         }
@@ -214,6 +237,10 @@ private fun atLocalOffset(candidate: Long, now: Long, utcOffset: (Long) -> Int):
  * wait, and skip-if-archived when ticked. Null for At… with a time that
  * does not read.
  */
+/** The choice a Send later press made, with the At clock as typed: the desktop's `key` (send_later.ts, review w98-1). */
+fun sendLaterChoiceKey(choice: SendLaterWhen, clock: String): String =
+    if (choice == SendLaterWhen.At) "${choice.name} ${clock.trim()}" else choice.name
+
 fun sendLaterTiming(choice: SendLaterWhen, now: Long, utcOffset: (Long) -> Int, clock: String, skipIfArchived: Boolean): SendLaterTiming? {
     val base = SendLaterTiming(skipIfArchived = skipIfArchived)
     return when (choice) {
@@ -314,7 +341,7 @@ internal fun SendLaterSheet(
                 tapped = true
                 val sent = text
                 // Let go of the text only once the hub has it (review w22-3).
-                host.onSendLater(sent, timing) {
+                host.onSendLater(sent, timing, sendLaterChoiceKey(choice, clock)) {
                     onQueued(sent)
                     if (text == sent) text = ""
                 }

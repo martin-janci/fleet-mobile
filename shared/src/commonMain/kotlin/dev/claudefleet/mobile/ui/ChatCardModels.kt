@@ -177,7 +177,7 @@ class AskFormModel(
                         // A secret is typed again rather than kept in memory past its one send.
                         values = withoutSecrets(spec, it.values),
                         problems = problems,
-                        error = if (problems.isEmpty()) friendly(t).body else unplaced(spec, problems),
+                        error = if (problems.isEmpty()) friendly(t).line() else unplaced(spec, problems),
                     )
                 }
             }
@@ -218,7 +218,7 @@ class AskFormModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _state.update { it.copy(busy = false, error = friendly(t).body) }
+                _state.update { it.copy(busy = false, error = friendly(t).line()) }
             }
         }
     }
@@ -331,7 +331,7 @@ class SettingCardModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _state.update { it.copy(busy = false, failure = friendly(t).body) }
+                _state.update { it.copy(busy = false, failure = friendly(t).line()) }
             }
         }
     }

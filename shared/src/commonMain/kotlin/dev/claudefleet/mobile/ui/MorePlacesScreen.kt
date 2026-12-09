@@ -304,7 +304,9 @@ fun OrbitUsageScreen(state: UsageUiState, handlers: UsageHandlers, nowSeconds: L
                                 onClick = { naming = a }.takeIf { state.canRename || state.canSetProjects },
                                 forbidden = forbiddenProjectsLine(a, state.projects, state.orgs),
                             )
-                            if (state.limitsAvailable) AccountLimitsBlock(state.limits[it.uuid], nowSeconds)
+                            // API-key and setup-token accounts have no usage windows and are
+                            // never read: "Not read yet." would stand forever (review 12-08 w15-4).
+                            if (state.limitsAvailable && !hasNoUsageWindows(it.uuid)) AccountLimitsBlock(state.limits[it.uuid], nowSeconds)
                             state.signedOut[it.uuid]?.let { logins -> AccountLoginsBlock(logins) }
                         }
                     }
@@ -378,6 +380,9 @@ internal fun nearLimit(w: LimitWindow, nowSeconds: Long): Boolean =
  */
 internal const val STALE_READ_SECS = 30 * 60L
 
+/** An API-key or setup-token account: the hub never polls its usage windows. */
+internal fun hasNoUsageWindows(uuid: String): Boolean = uuid.startsWith("apikey-") || uuid.startsWith("setuptoken-")
+
 /**
  * What a read that did not come back says, in words, and how old the meters
  * above it are; null when the latest read is good and recent.
@@ -392,8 +397,9 @@ internal fun limitsNote(snap: AccountUsageSnapshot?, nowSeconds: Long): String? 
         }
         "never_fetched" -> "Not read yet"
         "no_credentials" -> "No Claude login on its host"
-        // The hub refreshes an expired access token by itself (attention.rs).
-        "access_token_expired" -> "Refreshing its login"
+        // Nothing refreshes it now: the token renews only when Claude next
+        // runs under that login (review 12-08 w15-4).
+        "access_token_expired" -> "Not re-read until Claude runs on its host again (its access token lapsed)"
         "login_expired" -> "Its login expired; sign in again on the host"
         "token_rejected" -> "Claude refused its login; sign in again on the host"
         "rate_limited" -> "Claude asked to wait before reading again"

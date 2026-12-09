@@ -3,10 +3,15 @@ package dev.claudefleet.mobile.android
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import dev.claudefleet.mobile.App
 import dev.claudefleet.mobile.AppContainer
 import dev.claudefleet.mobile.data.NetworkSignal
@@ -98,7 +103,23 @@ class MainActivity : ComponentActivity() {
         val fresh = savedInstanceState == null &&
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
         if (fresh) deliver(intent)
-        setContent { App(container) }
+        setContent {
+            // With This phone's lock on, Recents shows no thumbnail of the
+            // last screen (review 12-08 w11-2); screenshots stay allowed on 33+.
+            val lockOn by container.phone.lock.collectAsState()
+            LaunchedEffect(lockOn) { hideFromRecents(lockOn) }
+            App(container)
+        }
+    }
+
+    private fun hideFromRecents(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!on)
+        } else if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     /**

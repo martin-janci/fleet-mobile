@@ -19,16 +19,18 @@ const val NOTIFY_QUIET_EXCEPT: String = "notify.quiet_except"
 expect fun localMinuteOfDay(): Int
 
 /**
- * The matrix's row for an attention reason, as the desktop files them: a
- * failure is Failed, a finished task Done, a session stuck on something no
- * answer fixes (host down, account limit, credentials, a full context) is
- * Blocked, and the rest wait on a person.
+ * The matrix's row for an attention reason, as the desktop files them
+ * (claude-fleet `attention_states.json` buckets, review 12-08 w54-2/w58-7): a
+ * failure and failing CI are Failed, a finished task Done, a session stuck on
+ * something no answer fixes (host down, account limit, credentials, the stuck
+ * watcher's turn) is Blocked, and the rest wait on a person, a full context
+ * and a stalled "working" turn included.
  */
 fun notifyStateOf(reason: String?): String = when (reason) {
-    "failed", "stop_failed" -> "failed"
+    "failed", "stop_failed", "ci_failing" -> "failed"
     DONE_REASON -> "done"
     ROUTINE_FAILED_REASON -> "routine_failed"
-    "stuck", "host_down", "account_limit", "no_credentials", "context_full", "stale_working", "ci_failing" -> "blocked"
+    "stuck", "host_down", "account_limit", "no_credentials" -> "blocked"
     else -> "needs_you"
 }
 

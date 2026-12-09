@@ -185,8 +185,15 @@ class InboxViewModel(
     private val clock: () -> Long = { epochSeconds() },
     /** The level a row is shared with this person at; null for their own ([inboxRowActions]). */
     private val level: (SessionRow) -> String? = { null },
+    /**
+     * The phone refused this hub (its contract is past the phone's): no write
+     * goes out from the Inbox, as none does from the session screen (review w89-3).
+     */
+    private val refused: () -> Boolean = { false },
 ) {
     private val _state = MutableStateFlow(InboxUiState())
+
+    private fun mayWrite(): Boolean = canWrite && !refused()
 
     /**
      * Each row's Retry send id, by session, prompt and turn, kept until a
@@ -201,7 +208,7 @@ class InboxViewModel(
 
     /** Retry the last turn of a failed row: [inboxRowActions]'s prompt, sent again. */
     fun retry(row: SessionRow, switchAvailable: Boolean = false): Job? {
-        val prompt = inboxRowActions(row, canWrite, switchAvailable, null, level(row)).retryPrompt ?: return null
+        val prompt = inboxRowActions(row, mayWrite(), switchAvailable, null, level(row)).retryPrompt ?: return null
         val key = Triple(row.id, prompt, row.turnSeq)
         val id = retryIds.getOrPut(key) { newPromptSendId(clock()) }
         return press(row.id, write = true) {
@@ -213,7 +220,7 @@ class InboxViewModel(
 
     /** Switch account, first tap: which login on the row's host has room on another account. Nothing moves yet. */
     fun proposeSwitch(row: SessionRow, switchAvailable: Boolean): Job? {
-        if (!inboxRowActions(row, canWrite, switchAvailable, null, level(row)).switchAccount) return null
+        if (!inboxRowActions(row, mayWrite(), switchAvailable, null, level(row)).switchAccount) return null
         return press(row.id) {
             val out = { l: HostLogin -> signedOut(row.hostAlias, l.profile) }
             val h = actions.headroom(row.hostAlias, row.claudeProfile, row.projectId, row.launchModel)
@@ -237,7 +244,7 @@ class InboxViewModel(
     /** Switch account, second tap: restart under the proposed login. */
     fun confirmSwitch(row: SessionRow, switchAvailable: Boolean): Job? {
         val target = _state.value.switchTargets[row.id] ?: return null
-        if (!inboxRowActions(row, canWrite, switchAvailable, null, level(row)).switchAccount) return null
+        if (!inboxRowActions(row, mayWrite(), switchAvailable, null, level(row)).switchAccount) return null
         return press(row.id) {
             actions.restartUnder(row.id, target.profile ?: "")
             _state.update { it.copy(switchTargets = it.switchTargets - row.id) }
@@ -296,7 +303,7 @@ class InboxViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                (if (write) friendlyWrite(t) else friendly(t)).body
+                (if (write) friendlyWrite(t) else friendly(t)).line()
             }
             _state.update {
                 it.copy(

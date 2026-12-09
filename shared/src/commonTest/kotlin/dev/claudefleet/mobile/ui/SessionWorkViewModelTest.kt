@@ -183,6 +183,9 @@ internal class FakeWorkActions : WorkActions {
     override suspend fun start(key: String, hostAlias: String, projectId: Long?, worktree: String?): SessionRow =
         record("start $key $hostAlias ${projectId ?: "-"}" + (worktree?.let { " wt=$it" } ?: ""))
 
+    override suspend fun start(key: String, hostAlias: String, projectId: Long?, worktree: String?, planFirst: String): SessionRow =
+        record("start $key $hostAlias ${projectId ?: "-"}" + (worktree?.let { " wt=$it" } ?: "") + " plan_first=${planFirst.lines().first()}")
+
     var previewAnswer: StartPreview? = null
     val previewCalls = mutableListOf<String>()
 
@@ -237,8 +240,11 @@ internal class FakeWorkActions : WorkActions {
     var tidyConfirmsKills = false
     var summaryAnswer = PastWorkSummary(key = "PAY-9", summary = "It fixed the refund rounding.")
 
+    var tidyFails: Throwable? = null
+
     override suspend fun tidy(): TidyReport {
         calls += "tidy"
+        tidyFails?.let { throw it }
         return tidyAnswer
     }
 
