@@ -3764,7 +3764,7 @@ private fun SessionRoute(
             val hostsNow by repository.hosts.collectAsState()
             val usage by repository.accountUsage.collectAsState()
             SessionLaterHost(
-                onSendLater = { text, timing, accepted -> vm.sendLater(text, timing, accepted) },
+                onSendLater = { text, timing, choice, accepted -> vm.sendLater(text, timing, choice, accepted) },
                 onLoadQueued = { vm.loadQueued() },
                 onCancelQueued = { vm.cancelQueued(it) },
                 onDismissNotice = vm::dismissSendLaterNotice,

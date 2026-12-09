@@ -5677,6 +5677,37 @@ class SessionViewModelTest {
         runCurrent()
         assertTrue(calls[2].first != calls[0].first, "answered: the next is a new send")
     }
+
+    /** Review w98-1: after a lost "In an hour", choosing Tomorrow is a new press with the new time. */
+    @Test
+    fun send_later_with_another_choice_after_a_lost_answer_is_a_new_send() = runTest {
+        val fake = FakeActions()
+        val calls = mutableListOf<Pair<String, SendLaterTiming>>()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming, clientMsgId: String): QueuePromptResult {
+                calls += clientMsgId to timing
+                if (lose) throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                return fake.queuePrompt(sessionId, prompt, timing)
+            }
+        }
+        val fleet = FakeFleetState(tools = setOf("queue_prompt", "queued_prompts"))
+        fleet.capabilities.value = fleet.capabilities.value.copy(
+            tools = fleet.capabilities.value.tools,
+            params = mapOf("queue_prompt" to setOf("session_id", "prompt", "client_msg_id", "not_before")),
+        )
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 5_000), sendLaterChoiceKey(SendLaterWhen.InAnHour, "")).join()
+        runCurrent()
+        lose = false
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 90_000), sendLaterChoiceKey(SendLaterWhen.Tomorrow, "")).join()
+        runCurrent()
+        assertEquals(2, calls.size)
+        assertTrue(calls[1].first != calls[0].first, "another choice is a new send")
+        assertEquals(90_000L, calls[1].second.notBefore, "with the time the person chose now")
+        assertTrue(sendLaterChoiceKey(SendLaterWhen.At, "18:30") != sendLaterChoiceKey(SendLaterWhen.At, "19:00"), "the At clock is part of the choice")
+    }
 }
 
 /** Named as the JVM's own, so [HubError.Transport.kind] reads as a connect failure on every target. */

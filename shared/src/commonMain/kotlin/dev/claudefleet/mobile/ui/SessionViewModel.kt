@@ -1823,7 +1823,7 @@ class SessionViewModel(
      * and the composer let go of the text then and not before (review w22-3):
      * a refusal or a guard below leaves it where the person typed it.
      */
-    fun sendLater(text: String, timing: SendLaterTiming = SendLaterTiming(), onAccepted: () -> Unit = {}): Job = scope.launch {
+    fun sendLater(text: String, timing: SendLaterTiming = SendLaterTiming(), choice: String? = null, onAccepted: () -> Unit = {}): Job = scope.launch {
         val body = text.trim()
         val caps = fleet.capabilities.value
         if (body.isEmpty() || !caps.sendLater || readOnly || row() == null) return@launch
@@ -1844,7 +1844,9 @@ class SessionViewModel(
         // computed time, so the hub replays it instead of keeping a second copy
         // (review w54-4, the desktop's `SendLaterAttempt`).
         val now = clock()
-        val shape = SendLaterShape(body, timing.notBefore != null, timing.untilLimitReset, timing.skipIfArchived)
+        // The choice (and the At clock) is part of it: a lost "In an hour" then
+        // "Tomorrow" is a new press, not a replay at the old time (review w98-1).
+        val shape = SendLaterShape(body, choice, timing.notBefore != null, timing.untilLimitReset, timing.skipIfArchived)
         val withId = caps.accepts(HubCapabilities.QUEUE_PROMPT, "client_msg_id")
         val attempt = sendLaterAttempt?.takeIf { it.shape == shape && now - it.at <= SEND_LATER_RETRY_SECS }
             ?: SendLaterAttempt(shape, newPromptSendId(now), timing, now)
@@ -1876,8 +1878,8 @@ class SessionViewModel(
         }
     }
 
-    /** What makes two Send later presses the same: the text and the kind of time chosen. */
-    private data class SendLaterShape(val body: String, val at: Boolean, val untilLimitReset: Boolean, val skipIfArchived: Boolean)
+    /** What makes two Send later presses the same: the text, the sheet's choice and the kind of time chosen. */
+    private data class SendLaterShape(val body: String, val choice: String?, val at: Boolean, val untilLimitReset: Boolean, val skipIfArchived: Boolean)
 
     private data class SendLaterAttempt(val shape: SendLaterShape, val id: String, val timing: SendLaterTiming, val at: Long)
 

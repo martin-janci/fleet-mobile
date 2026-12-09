@@ -61,9 +61,11 @@ import dev.claudefleet.mobile.ui.theme.OrbitTokens
 class SessionLaterHost(
     /**
      * The prompt and when it goes (gap plan G5.5); a plain [SendLaterTiming] is "when idle".
-     * The third argument runs once the hub has accepted it, never on a refusal (review w22-3).
+     * The third argument is the choice that made the timing ([sendLaterChoiceKey]), so a retry
+     * after a lost answer is the same press only for the same choice (review w98-1).
+     * The fourth runs once the hub has accepted it, never on a refusal (review w22-3).
      */
-    val onSendLater: (String, SendLaterTiming, () -> Unit) -> Unit = { _, _, _ -> },
+    val onSendLater: (String, SendLaterTiming, String, () -> Unit) -> Unit = { _, _, _, _ -> },
     val onLoadQueued: () -> Unit = {},
     val onCancelQueued: (Long) -> Unit = {},
     val onDismissNotice: () -> Unit = {},
@@ -235,6 +237,10 @@ private fun atLocalOffset(candidate: Long, now: Long, utcOffset: (Long) -> Int):
  * wait, and skip-if-archived when ticked. Null for At… with a time that
  * does not read.
  */
+/** The choice a Send later press made, with the At clock as typed: the desktop's `key` (send_later.ts, review w98-1). */
+fun sendLaterChoiceKey(choice: SendLaterWhen, clock: String): String =
+    if (choice == SendLaterWhen.At) "${choice.name} ${clock.trim()}" else choice.name
+
 fun sendLaterTiming(choice: SendLaterWhen, now: Long, utcOffset: (Long) -> Int, clock: String, skipIfArchived: Boolean): SendLaterTiming? {
     val base = SendLaterTiming(skipIfArchived = skipIfArchived)
     return when (choice) {
@@ -335,7 +341,7 @@ internal fun SendLaterSheet(
                 tapped = true
                 val sent = text
                 // Let go of the text only once the hub has it (review w22-3).
-                host.onSendLater(sent, timing) {
+                host.onSendLater(sent, timing, sendLaterChoiceKey(choice, clock)) {
                     onQueued(sent)
                     if (text == sent) text = ""
                 }
