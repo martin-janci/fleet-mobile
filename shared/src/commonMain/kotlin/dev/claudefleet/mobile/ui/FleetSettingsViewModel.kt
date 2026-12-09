@@ -68,6 +68,11 @@ data class FleetSettingsUiState(
     val confirm: PendingConfirm? = null,
     val error: String? = null,
     /**
+     * Why Apply / Reject on one proposal did not take, by proposal id: drawn
+     * under that card (review w52-5), cleared by its next decide or a reload.
+     */
+    val proposalErrors: Map<Long, String> = emptyMap(),
+    /**
      * The settings could not be read: drawn on Settings home with Retry,
      * rather than leaving the hub's groups silently missing.
      */
@@ -178,7 +183,7 @@ class FleetSettingsViewModel(
 
     /** Read the pages, the settings and what waits for review. */
     fun load(): Job = scope.launch {
-        _state.update { it.copy(loading = true, error = null, loadError = null) }
+        _state.update { it.copy(loading = true, error = null, loadError = null, proposalErrors = emptyMap()) }
         try {
             // `coroutineScope { }` is what makes the catch below able to
             // contain a failure. Without it the `launch` job is the `async`
@@ -372,7 +377,7 @@ class FleetSettingsViewModel(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (t: Throwable) {
-                        _state.update { it.copy(fieldErrors = it.fieldErrors + (key to friendly(t).body)) }
+                        _state.update { it.copy(fieldErrors = it.fieldErrors + (key to fieldWords(t))) }
                     }
                 }
             } finally {
@@ -422,7 +427,7 @@ class FleetSettingsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _state.update { it.copy(busy = it.busy - key, fieldErrors = it.fieldErrors + (key to friendly(t).body)) }
+                _state.update { it.copy(busy = it.busy - key, fieldErrors = it.fieldErrors + (key to fieldWords(t))) }
             }
         }
     }
@@ -432,7 +437,7 @@ class FleetSettingsViewModel(
         val s = _state.value
         val tag = "#$proposalId"
         if (!s.canWrite || tag in s.busy) return null
-        _state.update { it.copy(busy = it.busy + tag) }
+        _state.update { it.copy(busy = it.busy + tag, proposalErrors = it.proposalErrors - proposalId) }
         return scope.launch {
             try {
                 val d = actions.decide(
@@ -448,13 +453,15 @@ class FleetSettingsViewModel(
                         values = descs?.associate { x -> x.key to x.value } ?: it.values,
                         proposals = pending?.proposals ?: it.proposals.filterNot { p -> p.id == proposalId },
                         error = failed,
+                        proposalErrors = if (failed != null) it.proposalErrors + (proposalId to failed) else it.proposalErrors,
                     )
                 }
                 if (descs != null) onValues(_state.value.values)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _state.update { it.copy(busy = it.busy - tag, error = friendly(t).body) }
+                val why = friendly(t).line()
+                _state.update { it.copy(busy = it.busy - tag, error = why, proposalErrors = it.proposalErrors + (proposalId to why)) }
             }
         }
     }
@@ -468,3 +475,10 @@ class FleetSettingsViewModel(
         _state.update { it.copy(loadError = null) }
     }
 }
+
+/**
+ * A field's refusal under that field: the hub's own words, which name the
+ * field's rule; only a body that points at a Details the line lacks gets the
+ * subject and the hub's words instead (review w34-5).
+ */
+internal fun fieldWords(t: Throwable): String = friendly(t).let { f -> if ("under Details" in f.body) f.line() else f.body }

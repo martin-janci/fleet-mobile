@@ -312,7 +312,7 @@ class HostDetailViewModel(
             back.update { it.copy(running = it.running - alias) }
             throw e
         } catch (t: Throwable) {
-            "$alias answered again, but the restore failed: ${friendly(t).body}"
+            "$alias answered again, but the restore failed: ${friendly(t).line()}"
         }
         back.update { it.copy(notes = it.notes + (alias to note), running = it.running - alias) }
         if (local.value.alias == alias) checkLost().join()

@@ -24,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -572,6 +573,9 @@ private fun ViewPill(label: String, selected: Boolean, tag: ControlView, onClick
     }
 }
 
+/** How long a confirm card stays put before its buttons take a tap (review w52-10). */
+internal const val CONFIRM_SETTLE_MS: Long = 600
+
 /**
  * Control's calls that wait on this device's yes, oldest first: what it wants
  * done in words (the hub's [ConfirmRequest.about]: the ticket, host, project
@@ -585,8 +589,16 @@ fun ConfirmCards(state: ControlUiState, onAnswer: (String, Boolean) -> Unit, onH
     if (state.confirms.isEmpty()) return
     val o = Fleet.colors
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (c in state.confirms) {
+        for ((index, c) in state.confirms.withIndex()) {
             val busy = c.nonce in state.answering
+            // A card that just appeared or moved (one above it answered on the
+            // desktop) takes no tap for a moment: a tap meant for the card that
+            // was there must not land on this one's Approve (review w52-10).
+            var settled by remember(c.nonce, index) { mutableStateOf(false) }
+            LaunchedEffect(c.nonce, index) {
+                delay(CONFIRM_SETTLE_MS)
+                settled = true
+            }
             // Which answer is in flight, so a Deny never reads "Approving…" (review 12-08 w52-9).
             var pressed by remember(c.nonce) { mutableStateOf<Boolean?>(null) }
             Surface(
@@ -616,12 +628,12 @@ fun ConfirmCards(state: ControlUiState, onAnswer: (String, Boolean) -> Unit, onH
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(
                             onClick = { pressed = false; onAnswer(c.nonce, false) },
-                            enabled = !busy,
+                            enabled = !busy && settled,
                             modifier = Modifier.testTag(CONFIRM_DENY_TAG + c.nonce),
                         ) { Text(if (busy && pressed == false) "Denying…" else "Deny") }
                         OutlinedButton(
                             onClick = { pressed = true; onAnswer(c.nonce, true) },
-                            enabled = !busy,
+                            enabled = !busy && settled,
                             modifier = Modifier.testTag(CONFIRM_APPROVE_TAG + c.nonce),
                         ) { Text(if (busy && pressed != false) "Approving…" else "Approve") }
                         Spacer(Modifier.weight(1f))

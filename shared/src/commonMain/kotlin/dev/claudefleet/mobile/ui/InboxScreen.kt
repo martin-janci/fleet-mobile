@@ -55,6 +55,7 @@ import dev.claudefleet.mobile.model.reviewAskLine
 import dev.claudefleet.mobile.model.AgentAction
 import dev.claudefleet.mobile.model.AgentActionGroup
 import dev.claudefleet.mobile.model.actionOrigin
+import dev.claudefleet.mobile.model.actionBody
 import dev.claudefleet.mobile.model.agentActionTitle
 import dev.claudefleet.mobile.model.missionWaitLabel
 import dev.claudefleet.mobile.model.loginLabel
@@ -182,12 +183,13 @@ fun doneTodayRows(sessions: List<SessionRow>, midnight: Long): List<SessionRow> 
     }.sortedWith(compareByDescending<SessionRow, Long?>(nullsLast()) { it.lastActivityAt }.thenBy { it.id })
 
 /**
- * "4 need you · 6 running · +1 proposed · 6 paused": the Inbox header's line;
+ * "4 need you · 6 working · +1 proposed · 6 paused": the Inbox header's line,
+ * in the Working chip's word and count (review w52-11);
  * Jev's proposals ([proposedRows]) never join the count, nor do the paused
  * rows ([pausedRows]), which are named so a mass loss is not silent (review w04-4).
  */
 internal fun inboxSubtitle(needYou: Int, running: Int, proposed: Int = 0, paused: Int = 0): String =
-    "$needYou need${if (needYou == 1) "s" else ""} you · $running running" +
+    "$needYou need${if (needYou == 1) "s" else ""} you · $running working" +
         (if (proposed > 0) " · +$proposed proposed" else "") +
         (if (paused > 0) " · $paused paused" else "")
 
@@ -206,8 +208,9 @@ fun pausedRows(sessions: List<SessionRow>, access: MyAccess = MyAccess.UNKNOWN):
  * and only a live hub can make it: while connecting or offline an empty list
  * may just be a list the phone has not been told about yet.
  */
-internal fun inboxEmptyText(connection: PhoneConnection): String = when (connection) {
-    PhoneConnection.Live -> "Nothing needs you."
+internal fun inboxEmptyText(connection: PhoneConnection, aboveList: Boolean = false): String = when (connection) {
+    // A proposed setting change above the list is an Inbox item too (review w52-6).
+    PhoneConnection.Live -> if (aboveList) "Nothing else needs you." else "Nothing needs you."
     is PhoneConnection.Reconnecting -> "Connecting to the hub. Anything that needs you appears once it answers."
     is PhoneConnection.Offline -> "Not connected. This phone can't tell whether anything needs you until the hub answers."
     is PhoneConnection.Refused -> "Not connected. This hub can't be used from this phone."
@@ -228,6 +231,8 @@ fun InboxScreen(
     onRefresh: () -> Unit = {},
     /** Above the list: the hub-version banner and the Update ready line (14.18), when there are any. */
     top: @Composable () -> Unit = {},
+    /** [top] holds an item to decide (a proposed setting change): the empty line says "else" (review w52-6). */
+    topItems: Boolean = false,
     /** Where the tour's stops are (14.22); null records nothing. */
     anchors: TourAnchors? = null,
     /** Account uuid → label, for a row's account and a paused row's line (step 4.10). */
@@ -261,6 +266,10 @@ fun InboxScreen(
     /** Approve or reject every action of a folded card. */
     onApproveActions: (AgentActionGroup) -> Unit = {},
     onRejectActions: (AgentActionGroup) -> Unit = {},
+    /** Put away what the last agent-action press said ([AgentActionsUiState.lastNotice]). */
+    onDismissActionNotice: () -> Unit = {},
+    /** Pause all is on: an approved action waits for it to be off (review w52-4). */
+    automationPaused: Boolean = false,
     /** The rows' inline answers (G5.4): what each row offers, and what was pressed. */
     inbox: InboxUiState = InboxUiState(),
     rowActions: (SessionRow) -> InboxRowActions = { InboxRowActions() },
@@ -332,10 +341,22 @@ fun InboxScreen(
             }
         } else OrbitPullToRefresh(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
+                // What the last Approve / Reject did, once its card is gone (review w52-2).
+                agentActions.lastNotice?.let { said ->
+                    item(key = "agent-notice") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(said, color = Fleet.colors.fg2, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = onDismissActionNotice) { Text("Dismiss") }
+                        }
+                    }
+                }
                 if (needYou == 0 && shared.isEmpty() && proposedList.isEmpty()) {
                     item(key = "empty") {
                         Box(modifier = Modifier.fillParentMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                            Text(inboxEmptyText(connection), color = Fleet.colors.fgMuted, fontSize = 15.sp, textAlign = TextAlign.Center)
+                            Text(inboxEmptyText(connection, topItems), color = Fleet.colors.fgMuted, fontSize = 15.sp, textAlign = TextAlign.Center)
                         }
                     }
                 } else if (needYou > 0) {
@@ -400,6 +421,7 @@ fun InboxScreen(
                             onReject = onRejectAction,
                             onApproveAll = onApproveActions,
                             onRejectAll = onRejectActions,
+                            paused = automationPaused,
                         )
                     }
                 }
@@ -541,9 +563,12 @@ private fun AgentActionButtons(
     onReject: (AgentAction) -> Unit,
 ) {
     val notice = state.notices[a.id]
-    if (!state.canAnswer && notice == null) return
+    val body = actionBody(a)
+    if (!state.canAnswer && notice == null && body == null) return
     val busy = a.id in state.busy
     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+        // What it will post, readable before Approve (review w52-3).
+        body?.let { ActionBody(it) }
         if (state.canAnswer) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onApprove(a) }, enabled = !busy) { Text("Approve") }
@@ -570,6 +595,7 @@ private fun AgentActionGroupCard(
     onReject: (AgentAction) -> Unit,
     onApproveAll: (AgentActionGroup) -> Unit,
     onRejectAll: (AgentActionGroup) -> Unit,
+    paused: Boolean = false,
 ) {
     var open by remember(g.key) { mutableStateOf(false) }
     // Approve all asks first, naming each write: one tap answers every one.
@@ -579,7 +605,8 @@ private fun AgentActionGroupCard(
     if (confirmingAll) {
         BottomSheet(
             title = "Approve all ${g.items.size}?",
-            meta = g.from?.let { "Proposed by $it. Each runs within a minute." } ?: "Each runs within a minute.",
+            meta = (if (paused) "They run when automation resumes (Pause all is on)." else "Each runs within a minute.")
+                .let { runs -> g.from?.let { "Proposed by $it. $runs" } ?: runs },
             onDismiss = { confirmingAll = false },
             primary = SheetAction("Approve all ${g.items.size}", enabled = !busy) {
                 confirmingAll = false
@@ -617,6 +644,7 @@ private fun AgentActionGroupCard(
                         val age = relativeTime(a.createdAt.takeIf { it > 0 }, nowSeconds)
                         val line = listOf(actionOrigin(about, withFrom = false), age.orEmpty()).filter { it.isNotEmpty() }
                         if (line.isNotEmpty()) Text(line.joinToString(" · "), color = Fleet.colors.fgMuted, fontSize = 12.sp)
+                        actionBody(a)?.let { ActionBody(it) }
                         if (state.canAnswer) {
                             val itemBusy = a.id in state.busy
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -629,6 +657,14 @@ private fun AgentActionGroupCard(
             }
         }
     }
+}
+
+/** An agent action's body behind "What it sends" (review w52-3). */
+@Composable
+private fun ActionBody(body: String) {
+    var open by remember(body) { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }) { Text(if (open) "Hide what it sends" else "What it sends") }
+    if (open) Text(body, color = Fleet.colors.fg, fontSize = 13.sp, lineHeight = 18.sp)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

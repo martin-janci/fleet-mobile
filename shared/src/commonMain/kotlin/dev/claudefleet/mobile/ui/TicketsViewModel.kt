@@ -114,6 +114,8 @@ data class TicketsUiState(
     val selected: TicketDetail? = null,
     val busy: Boolean = false,
     val error: Friendly? = null,
+    /** [error] is a failed read of the lists: the banner offers Retry (review w53-7). */
+    val readFailed: Boolean = false,
     /** A Resume asked for and not yet confirmed or cancelled; the sheet asks while it is set. */
     val confirmResume: ResumeConfirm? = null,
     /**
@@ -188,6 +190,7 @@ class TicketsViewModel(
         val confirmResume: ResumeConfirm? = null,
         val busy: Boolean = false,
         val error: Friendly? = null,
+        val readFailed: Boolean = false,
     )
 
     private val local = MutableStateFlow(Local(filters = storedFilters(), sort = storedSort()))
@@ -220,7 +223,14 @@ class TicketsViewModel(
      */
     fun open(): Job? {
         if (!fleet.capabilities.value.has(WORK, TICKETS)) return null
-        local.update { it.copy(open = true, loading = true, error = null) }
+        local.update { it.copy(open = true, loading = true, error = null, readFailed = false) }
+        return scope.launch { read(lists()) }
+    }
+
+    /** Read the lists again while the sheet is open: the failed-read banner's Retry (review w53-7). */
+    fun refresh(): Job? {
+        if (!local.value.open) return null
+        local.update { it.copy(loading = true, error = null, readFailed = false) }
         return scope.launch { read(lists()) }
     }
 
@@ -239,12 +249,12 @@ class TicketsViewModel(
             local.update { l ->
                 val byView = (l.sections + read).associateBy { it.view }
                 val order = TicketList.entries.map { it.wire }
-                l.copy(sections = byView.values.sortedBy { order.indexOf(it.view) }, loading = false)
+                l.copy(sections = byView.values.sortedBy { order.indexOf(it.view) }, loading = false, readFailed = false)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            local.update { it.copy(loading = false, error = friendlyWork(t)) }
+            local.update { it.copy(loading = false, error = friendlyWork(t), readFailed = true) }
         }
     }
 
@@ -656,6 +666,7 @@ class TicketsViewModel(
             selected = selected,
             busy = l.busy,
             error = l.error,
+            readFailed = l.readFailed,
             confirmResume = l.confirmResume?.takeIf { selected?.canResume == true && selected.ticket.key == it.key },
             ticketOrgs = ticketOrgs,
             filters = f,

@@ -388,6 +388,8 @@ fun ProposedChangeCard(
     busy: Boolean,
     nowSeconds: Long,
     onDecide: (Long, Boolean) -> Unit,
+    /** Why the last Apply / Reject did not take (review w52-5); null draws nothing. */
+    error: String? = null,
 ) {
     val o = Fleet.colors
     val gutter = OrbitTokens.spacing("phone-gutter").dp
@@ -432,6 +434,7 @@ fun ProposedChangeCard(
                         ) { Text(label) }
                     }
                 }
+                error?.let { Text(it, color = o.danger, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp)) }
             } else {
                 Text("Decide on a device the hub trusts.", color = o.fgMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             }

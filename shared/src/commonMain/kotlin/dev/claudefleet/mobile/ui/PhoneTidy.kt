@@ -89,7 +89,7 @@ fun PhoneTidySheet(state: TidyUiState, handlers: PhoneTidyHandlers) {
     ) {
         val o = Fleet.colors
         Column(modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ErrorBanner(state.error, onDismiss = h.onDismissError)
+            ErrorBanner(state.error, onDismiss = h.onDismissError, onRetry = h.onRetry.takeIf { state.readFailed })
             if (showLoader) DotWave()
             if (results != null) {
                 Text(
@@ -105,7 +105,8 @@ fun PhoneTidySheet(state: TidyUiState, handlers: PhoneTidyHandlers) {
                     Text("Nothing left to tidy. Next suggestion when a PR merges or a ticket closes.", color = o.fgMuted, fontSize = 13.sp)
                 }
             } else {
-                if (state.candidates.isEmpty() && !state.loading) {
+                // Only a read that worked can say there is nothing (review w53-5).
+                if (state.candidates.isEmpty() && !state.loading && !state.readFailed) {
                     Text("Nothing to tidy. Next suggestion when a PR merges or a ticket closes.", color = o.fgMuted, fontSize = 14.sp)
                 }
                 if (state.candidates.isNotEmpty()) {

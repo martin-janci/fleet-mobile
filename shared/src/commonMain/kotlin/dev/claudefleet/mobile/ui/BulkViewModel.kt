@@ -229,7 +229,7 @@ class BulkViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
-                    BulkOutcome(row.id, row.displayName, ok = false, reason = friendly(t).title)
+                    BulkOutcome(row.id, row.displayName, ok = false, reason = friendly(t).line())
                 }
             }
         }

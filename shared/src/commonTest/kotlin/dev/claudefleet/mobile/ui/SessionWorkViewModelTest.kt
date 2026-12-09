@@ -240,8 +240,11 @@ internal class FakeWorkActions : WorkActions {
     var tidyConfirmsKills = false
     var summaryAnswer = PastWorkSummary(key = "PAY-9", summary = "It fixed the refund rounding.")
 
+    var tidyFails: Throwable? = null
+
     override suspend fun tidy(): TidyReport {
         calls += "tidy"
+        tidyFails?.let { throw it }
         return tidyAnswer
     }
 

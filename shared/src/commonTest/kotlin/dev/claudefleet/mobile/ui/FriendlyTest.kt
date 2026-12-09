@@ -180,4 +180,17 @@ class FriendlyTest {
         assertFalse("Account," in bare.body, "no field named that this screen may not have")
         assertFalse(canStartAnyway(HubError.Tool("E_ACCOUNT_LIMIT", "x")))
     }
+
+    /** Review w34-5: a one-line notice keeps both halves, and never points at a Details it lacks. */
+    @Test
+    fun a_one_line_notice_keeps_the_subject_and_the_hubs_words() {
+        assertEquals(
+            "This host is offline. It answers again once it is back.",
+            Friendly("This host is offline", "It answers again once it is back.", isError = true).line(),
+        )
+        assertEquals(
+            "The hub answered oddly: HTTP 502",
+            Friendly("The hub answered oddly", "The hub's reply is under Details.", isError = true, details = "HTTP 502").line(),
+        )
+    }
 }

@@ -187,6 +187,13 @@ private fun payloadOf(a: AgentAction): JsonObject? =
     runCatching { lenient.parseToJsonElement(a.payload) as? JsonObject }.getOrNull()
 
 /**
+ * What an action will post, when it carries a body (the review's text, the
+ * Jira comment): the desktop's `actionBody`, shown before Approve (review w52-3).
+ */
+fun actionBody(a: AgentAction): String? =
+    (payloadOf(a)?.get("body") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+
+/**
  * What an action will do, the desktop's `actionTitle`: "Post a review on
  * o/r#4: request changes, 2 comments"; another kind by its words.
  */

@@ -11,7 +11,22 @@ import kotlinx.serialization.json.contentOrNull
 import dev.claudefleet.mobile.model.leftPct
 
 /** What a banner shows: a title, a sentence, and the raw hub text behind a Details expander. */
-data class Friendly(val title: String, val body: String, val isError: Boolean, val details: String? = null)
+data class Friendly(val title: String, val body: String, val isError: Boolean, val details: String? = null) {
+    /**
+     * Both halves on one line, for a notice with no Details expander (review
+     * w34-5): "$title. $body", or "$title: $details" where the body only
+     * points at a Details that one line does not have.
+     */
+    fun line(): String {
+        val pointsAtDetails = "under Details" in body
+        val d = details?.trim()?.takeIf { it.isNotEmpty() }
+        return when {
+            pointsAtDetails && d != null -> "$title: $d"
+            pointsAtDetails -> "$title."
+            else -> "$title. ${body.trim()}".trimEnd()
+        }
+    }
+}
 
 const val NO_TRANSCRIPT = "E_NO_TRANSCRIPT"
 

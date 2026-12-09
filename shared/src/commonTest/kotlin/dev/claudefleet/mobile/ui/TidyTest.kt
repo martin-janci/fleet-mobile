@@ -171,6 +171,40 @@ class TidyTest {
         assertEquals(emptyMap(), vm.state.value.chosen)
     }
 
+    /** Review w53-4: back from a candidate's session is the same visit; ticks and choices stay. */
+    @Test
+    fun back_from_a_candidates_session_keeps_the_ticks() = runTest {
+        val work = FakeWorkActions()
+        work.tidyAnswer = TidyReport(candidates = listOf(linkedDone, merged))
+        val vm = TidyViewModel(TidyFleet(tools), work, backgroundScope, canWrite = true)
+        vm.open().join()
+        runCurrent()
+        vm.toggle(4)
+        vm.choose(1, TidyChoice.Archive)
+        vm.close()
+        vm.reopen().join()
+        runCurrent()
+        assertEquals(setOf(1L, 4L), vm.state.value.ticked)
+        assertEquals(TidyChoice.Archive, vm.state.value.chosen[1L])
+    }
+
+    /** Review w53-5: a failed read is not "Nothing to tidy", and Retry reads again. */
+    @Test
+    fun a_failed_read_is_not_an_empty_list_and_retry_reads_again() = runTest {
+        val work = FakeWorkActions()
+        work.tidyFails = dev.claudefleet.mobile.net.HubError.Tool("E_SSH_TIMEOUT", "timed out")
+        val vm = TidyViewModel(TidyFleet(tools), work, backgroundScope, canWrite = true)
+        vm.open().join()
+        runCurrent()
+        assertTrue(vm.state.value.readFailed)
+        work.tidyFails = null
+        work.tidyAnswer = TidyReport(candidates = listOf(linkedDone))
+        vm.refresh().join()
+        runCurrent()
+        assertFalse(vm.state.value.readFailed)
+        assertEquals(listOf(1L), vm.state.value.candidates.map { it.sessionId })
+    }
+
     /** Review w40-4: a kill is worded from what the hub did, without its token. */
     @Test
     fun a_kill_the_hub_only_asked_for_is_not_called_killed() {

@@ -269,6 +269,8 @@ import dev.claudefleet.mobile.ui.inboxRows
 import dev.claudefleet.mobile.ui.proposedRows
 import dev.claudefleet.mobile.ui.pausedRows
 import dev.claudefleet.mobile.ui.runningRows
+import dev.claudefleet.mobile.ui.answersHere
+import dev.claudefleet.mobile.ui.autofixLogin
 import dev.claudefleet.mobile.ui.doneTodayRows
 import dev.claudefleet.mobile.model.localMidnight
 import dev.claudefleet.mobile.data.NetworkSignal
@@ -1262,7 +1264,7 @@ private fun ControlTab(
             onPauseOrDispose { }
         }
     }
-    // The escalation cards: the rows Needs you reads (shared-in sessions are their owners' to answer).
+    // The escalation cards: the rows Needs you reads (a shared-in session asks this person at Answer or Steer, review w52-8).
     val laterKeys by container.escalationLater.later.collectAsState()
     // A host that answers again ends its Later at FleetRoute, whichever tab is on screen (review w21-1, w24).
     val controlHosts by repository.hosts.collectAsState()
@@ -1274,7 +1276,9 @@ private fun ControlTab(
     }
     val (escalationCards, escalationsOutside) = remember(controlRows, controlAccess, controlState.sessionId, laterKeys, settingsCaps.ask, controlHosts, escalationScope, fleetWide) {
         val later = laterKeys.toSet()
-        val answerable = controlRows.filter { controlAccess.mineOrUnclaimed(it) }
+        // The Inbox's own rule (review w52-8): a session shared at Answer or Steer
+        // that asks is a card too, so a card and Needs you never disagree.
+        val answerable = controlRows.filter { controlAccess.waitsOnMe(it) && answersHere(controlAccess.levelFor(it), it) }
         val all = escalations(answerable, controlState.sessionId, later, formsShown = settingsCaps.ask)
         val ours = if (escalationScope == null) all else escalations(answerable, controlState.sessionId, later, formsShown = settingsCaps.ask, scope = escalationScope)
         // A signed-out login is a card even with no session on it yet (review M3), after the sessions' own cards, whatever the scope.
@@ -1546,6 +1550,7 @@ private fun FleetRoute(
             signedOut = { alias, profile -> repository.hosts.value.firstOrNull { it.alias == alias }?.isSignedOut(profile) == true },
             forbidden = { projectId, orgId -> repository.forbiddenAccountsIn(projectId, orgId) },
             level = { repository.access.value.levelFor(it) },
+            refused = { repository.status.value is ConnectionStatus.Refused },
         )
     }
     // A row that leaves Needs you takes its notice and Switch proposal with it (review w17-5).
@@ -1711,8 +1716,13 @@ private fun FleetRoute(
     // hub): the tab leaves the bar, and the app leaves the tab.
     // Only once this connection's catalog is read: at a cold start it is empty,
     // and a restored Work screen would be dropped on the first frame (w05-1).
-    val catalogRead = repository.capabilities.collectAsState().value.tools.isNotEmpty()
-    LaunchedEffect(workState.available, catalogRead) { nav.served(catalogRead, work = workState.available, files = true) }
+    // One snapshot decides (review w05-3): the view models' own `available`
+    // lands a beat after the catalog, and a frame between them dropped a restored screen.
+    val servedCaps by repository.capabilities.collectAsState()
+    val catalogRead = servedCaps.tools.isNotEmpty()
+    LaunchedEffect(servedCaps) {
+        nav.served(catalogRead, work = servedCaps.lists(HubCapabilities.WORK, MyWorkViewModel.TREE), files = servedCaps.downloads)
+    }
     // The Files tab (claude-fleet file downloads): drawn when the hub keeps
     // downloads, following `download:changed` only while it is showing.
     val fileHandoff = rememberFileHandoff()
@@ -1728,7 +1738,7 @@ private fun FleetRoute(
         )
     }
     val filesState by files.state.collectAsState()
-    LaunchedEffect(filesState.available, catalogRead) { nav.served(catalogRead, work = true, files = filesState.available) }
+    // Files is decided with Work above, from the same capabilities (review w05-3).
     val hosts = remember(repository, scope) { HostsViewModel(repository, scope, container.hostActions) }
     val settings = remember(container, scope) {
         SettingsViewModel(container.session, scope, container.appVersion, container.versionActions)
@@ -1862,7 +1872,8 @@ private fun FleetRoute(
                     LaunchedEffect(current.reopen) {
                         when (current.reopen) {
                             SessionsSheet.Today -> today.open()
-                            SessionsSheet.Tidy -> tidy.open()
+                            // The same visit: its ticks and results stay (review w53-4).
+                            SessionsSheet.Tidy -> tidy.reopen()
                             SessionsSheet.Tickets -> tickets.open()
                             null -> return@LaunchedEffect
                         }
@@ -2270,6 +2281,11 @@ private fun FleetRoute(
                     LaunchedEffect(missionsState.available) { if (missionsState.available) missions.refresh() }
                     // So is an agent's action waiting for an answer (agents step 5).
                     LaunchedEffect(agentActionsState.available) { agentActionsVm.refresh() }
+                    // Whether Pause all holds an approved action (review w52-4): read once while one waits.
+                    val actionsWait = agentActionsState.pending.isNotEmpty()
+                    LaunchedEffect(actionsWait, automationState.available) {
+                        if (actionsWait && automationState.available && automationState.paused == null) automation.refresh()
+                    }
                     // So is a review a colleague asked of this person ("Ask for review…").
                     LaunchedEffect(Unit) { reviewRequestsVm.refresh() }
                     // And a routine that failed (review w09-7).
@@ -2279,7 +2295,8 @@ private fun FleetRoute(
                     }
                     InboxScreen(
                         rows = rows,
-                        running = all.count { it.claudeStatus == "working" },
+                        // The Working chip's own count: a stuck turn is under Needs you, not working (review w52-11).
+                        running = remember(all) { runningRows(all).size },
                         proposed = proposedList.size,
                         paused = remember(all, access) { pausedRows(all, access).size },
                         proposedList = proposedList,
@@ -2291,15 +2308,22 @@ private fun FleetRoute(
                         onReviewDone = { reviewRequestsVm.done(it) },
                         sessionTitle = { id -> all.firstOrNull { it.id == id }?.let { it.friendlyName ?: it.tmuxName } },
                         agentActions = agentActionsState,
-                        onApproveAction = { a -> approveGate.guard(approveLock, "Approve the agent's action") { agentActionsVm.approve(a) } },
+                        onApproveAction = { a ->
+                            approveGate.guard(approveLock, "Approve the agent's action") { agentActionsVm.approve(a, automationState.paused == true) }
+                        },
                         onRejectAction = { agentActionsVm.reject(it) },
-                        onApproveActions = { g -> approveGate.guard(approveLock, "Approve all ${g.items.size}") { agentActionsVm.approveAll(g) } },
+                        onApproveActions = { g ->
+                            approveGate.guard(approveLock, "Approve all ${g.items.size}") { agentActionsVm.approveAll(g, automationState.paused == true) }
+                        },
                         onRejectActions = { agentActionsVm.rejectAll(it) },
+                        onDismissActionNotice = agentActionsVm::dismissNotice,
+                        automationPaused = automationState.paused == true,
                         inbox = inboxState,
                         rowActions = { row ->
                             inboxRowActions(
                                 row,
-                                credentials.canWrite,
+                                // A refused hub takes no write from here (review w89-3).
+                                credentials.canWrite && inboxList.status !is ConnectionStatus.Refused,
                                 inboxCaps.switchAccount,
                                 row.accountUuid?.let(inboxList.accountUsage::get)?.limitAt(inboxList.nowSeconds, row.launchModel),
                                 access.levelFor(row),
@@ -2327,6 +2351,8 @@ private fun FleetRoute(
                             if (missionsState.available) missions.refresh()
                             reviewRequestsVm.refresh()
                             failedRoutinesVm.refresh()
+                            // An action answered on another device leaves on a pull too (review w52-1).
+                            agentActionsVm.refresh()
                         },
                         onOpenSession = nav::open,
                         // Today opens here, and from Control when asked about the day (TodayLink).
@@ -2335,6 +2361,7 @@ private fun FleetRoute(
                         accountNames = inboxList.accountNames,
                         accountUsage = inboxList.accountUsage,
                         shared = shared,
+                        topItems = fleetSettings.state.collectAsState().value.proposals.isNotEmpty(),
                         top = {
                             // Like every other tab (14.12): the hub's state once, at the top, and a failed pull with its Retry.
                             HubBanner(inboxConnection, asOf = inboxList.staleAt, onRetry = { sessions.refresh() })
@@ -2351,6 +2378,7 @@ private fun FleetRoute(
                                     busy = "#${p.id}" in proposed.busy,
                                     nowSeconds = inboxList.nowSeconds,
                                     onDecide = { id, apply -> fleetSettings.decide(id, apply) },
+                                    error = proposed.proposalErrors[p.id],
                                 )
                             }
                             TipFor(Tip.INBOX, help, helpSettings)
@@ -2653,6 +2681,7 @@ private fun FleetRoute(
                     onOpenSession = { id -> tidy.close(); nav.openFrom(id, SessionsSheet.Tidy) },
                     onDismissReopened = { tidy.dismissReopened(it) },
                     onDismissError = tidy::dismissError,
+                    onRetry = { tidy.refresh() },
                 )
                 // New (redesign 14.15): nothing ticked, the outcome per session with Undo and Retry.
                 PhoneTidySheet(
@@ -2708,6 +2737,7 @@ private fun FleetRoute(
                         onApply = { autofix.apply(it) },
                         onLater = { autofix.later(it) },
                         onDismissError = autofix::dismissError,
+                        loginFor = { f -> autofixLogin(f, repository.sessions.value, repository.hosts.value) },
                     ),
                 )
             }
@@ -3293,6 +3323,7 @@ private fun SessionsSheets(
                 onConfirmResume = { tickets.confirmResume() },
                 onCancelResume = tickets::cancelResume,
                 onDismissError = tickets::dismissError,
+                onRefresh = { tickets.refresh() },
                 onOpenFilters = tickets::openFilters,
                 onCloseFilters = tickets::closeFilters,
                 onToggleList = tickets::toggleList,
@@ -3730,6 +3761,7 @@ private fun SessionRoute(
         onPaneKey = { vm.pressKey(it) },
         later = run {
             val names by repository.accountNames.collectAsState()
+            val hostsNow by repository.hosts.collectAsState()
             val usage by repository.accountUsage.collectAsState()
             SessionLaterHost(
                 onSendLater = { text, timing, accepted -> vm.sendLater(text, timing, accepted) },
@@ -3742,6 +3774,11 @@ private fun SessionRoute(
                 onWait = vm::waitForReset,
                 limitResetsAt = state.session?.let { s -> s.accountUuid?.let(usage::get)?.limitAt(state.nowSeconds, s.launchModel) }?.resetsAt,
                 accountName = { uuid -> names[uuid] },
+                // The session's own login when it is signed out: Sign in again on the card (review w87-1).
+                signInTarget = state.session?.let { s ->
+                    hostsNow.firstOrNull { it.alias == s.hostAlias }?.takeIf { it.isSignedOut(s.claudeProfile) }
+                        ?.let { h -> dev.claudefleet.mobile.model.loginTarget(h, s.claudeProfile) }
+                },
             )
         },
         tune = PromptTuneHost(
