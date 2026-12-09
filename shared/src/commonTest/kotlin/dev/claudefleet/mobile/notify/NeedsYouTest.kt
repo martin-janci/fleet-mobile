@@ -317,6 +317,18 @@ class NeedsYouTest {
         assertEquals(blocked, decodeSeen(encodeSeen(blocked)))
     }
 
+    /** Review w58-6: sessions that fail at an account's limit do not each ring "failed" when it resets. */
+    @Test
+    fun a_limit_reset_does_not_ring_for_each_turn_that_failed_at_it() {
+        val working = (1L..3L).map { row(it).copy(claudeStatus = "working") }
+        val (_, seen) = needsYouAlerts(working.associate { it.id to null }, working)
+        val limited = working.map { row(it.id, "account_limit").copy(claudeStatus = "failed", accountUuid = "acc") }
+        val (_, blocked) = needsYouAlerts(seen, limited)
+        val reset = working.map { row(it.id, "stop_failed").copy(claudeStatus = "failed") }
+        val (after, _) = needsYouAlerts(blocked, reset)
+        assertTrue(after.all { it.quiet }, "the Failed it already was under the limit: no sound")
+    }
+
     /** Review w11-8: Done is a turn that ended unread, as on the desktop, not only a background agent's `completed`. */
     @Test
     fun a_turn_that_ended_unread_is_done() {

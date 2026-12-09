@@ -37,6 +37,12 @@ interface AppInstaller {
 
     /** Forget the downloaded file. */
     fun discard(release: ReleaseInfo)
+
+    /**
+     * The network now is metered (mobile data, roaming): an automatic update
+     * does not download on it; the release stays offered as Download (review w64-5).
+     */
+    fun metered(): Boolean = false
 }
 
 /** What [AppInstaller.download] wrote. */
@@ -246,6 +252,8 @@ class UpdateViewModel(
         val s = _state.value
         val release = s.available ?: return
         if (s.mode != UpdateMode.AUTO || release.version == refused) return
+        // Never tens of MB over mobile data unasked; a person's Download still works (review w64-5).
+        if (installer?.metered() == true) return
         // A failed try is tried again at the next check; a paused one waits for its person.
         if (s.phase is UpdatePhase.Idle || s.phase is UpdatePhase.Failed) {
             _state.update { if (it.phase is UpdatePhase.Failed) it.copy(phase = UpdatePhase.Idle) else it }

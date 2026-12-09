@@ -149,6 +149,10 @@ class IosAlertPoster(private val hub: () -> String?) : AlertPoster {
         center.removeDeliveredNotificationsWithIdentifiers(listOf("${NEEDS_YOU_ID_PREFIX}quiet-summary"))
     }
 
+    override fun withdrawRoutine(runId: Long) {
+        center.removeDeliveredNotificationsWithIdentifiers(listOf("${NEEDS_YOU_ID_PREFIX}routine-$runId"))
+    }
+
     override fun withdrawMission(missionId: Long) {
         center.removeDeliveredNotificationsWithIdentifiers(listOf("${NEEDS_YOU_ID_PREFIX}mission-$missionId"))
     }

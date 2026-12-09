@@ -40,6 +40,16 @@ fun routineFailedAlerts(seen: Set<Long>?, failing: List<FailingRoutine>): Pair<L
     return alerts to now
 }
 
+/**
+ * The runs [seen] held that are no longer failing (a Retry that worked, a
+ * `retry_once` that took, a Pause from another device): their notifications
+ * come down, as a mission's do (reviews w58-4, w85-3).
+ */
+fun routineFailedResolved(seen: Set<Long>?, failing: List<FailingRoutine>): List<Long> {
+    val now = failing.map { it.run.id }.toSet()
+    return seen.orEmpty().filter { it !in now }
+}
+
 /** The failed runs the background check last saw, in [Prefs]; null before the first look. */
 internal const val ROUTINE_FAILED_SEEN: String = "routine_failed_seen"
 private const val ROUTINE_SEEN_HEADER = "v1"
@@ -62,8 +72,13 @@ fun Prefs.writeRoutineSeen(seen: Set<Long>) {
 class RoutineFailedWatch(private val prefs: Prefs) {
     private var seen: Set<Long>? = prefs.readRoutineSeen()
 
+    /** The runs the last [look] found no longer failing ([routineFailedResolved]): withdraw theirs. */
+    var resolved: List<Long> = emptyList()
+        private set
+
     /** The alerts one look at [failing] makes. */
     fun look(failing: List<FailingRoutine>): List<RoutineFailedAlert> {
+        resolved = routineFailedResolved(seen, failing)
         val (alerts, now) = routineFailedAlerts(seen, failing)
         if (now != seen) prefs.writeRoutineSeen(now)
         seen = now

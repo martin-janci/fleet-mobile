@@ -387,6 +387,25 @@ class UpdatesTest {
         assertEquals(UpdatePhase.Handed, vm.state.value.phase)
     }
 
+    /** Review w64-5: an automatic update does not pull the APK over a metered network; a tap still does. */
+    @Test
+    fun auto_waits_for_an_unmetered_network_but_a_tap_downloads() = runTest {
+        var metered = true
+        val fake = FakeInstaller()
+        val installer = object : AppInstaller by fake {
+            override fun metered(): Boolean = metered
+        }
+        val vm = UpdateViewModel({ release }, installer, FakePrefs(), "0.9.4", backgroundScope)
+        vm.check()
+        runCurrent()
+        assertEquals(0, fake.downloads, "not on mobile data")
+        assertEquals(release.version, vm.state.value.available?.version, "still offered")
+        metered = false
+        vm.check()
+        runCurrent()
+        assertEquals(1, fake.downloads, "on Wi-Fi it goes")
+    }
+
     @Test
     fun tell_waits_for_a_tap_at_every_step() = runTest {
         val installer = FakeInstaller()
