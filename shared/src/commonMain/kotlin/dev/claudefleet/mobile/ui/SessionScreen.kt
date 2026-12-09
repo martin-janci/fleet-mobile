@@ -329,6 +329,8 @@ fun SessionScreen(
     tabs: SessionTabsHost? = null,
     /** Answer the question up now with the draft ([SessionViewModel.answerInWords]); New bar only. */
     onAnswerInWords: () -> Unit = {},
+    /** Runs a submit of the session's form card, through This phone's lock (review w98-5). */
+    onFormSubmit: (() -> Unit) -> Unit = { it() },
     /**
      * Recovery on the New bar (redesign 14.5): send a kept "Not sent" prompt
      * again, put it back in the box, and send a failed session's last prompt
@@ -993,6 +995,7 @@ fun SessionScreen(
                     }.takeIf { !state.readOnly && state.connected },
                     seed = draftAnswers,
                     formContext = control?.formContext,
+                    gate = onFormSubmit,
                 )
             }
             // While the person types, Control's cards step aside for the

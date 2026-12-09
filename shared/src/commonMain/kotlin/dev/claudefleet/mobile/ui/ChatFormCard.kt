@@ -78,9 +78,15 @@ fun ChatFormCard(
     seed: Map<String, JsonElement> = emptyMap(),
     /** What Control's chat lends its forms ([FormContext]): the work an answer started, Jev's host; null lends none. */
     formContext: FormContext? = null,
+    /**
+     * Runs a submit: the session's form is its question in form shape, so
+     * with This phone's lock on the answer waits for the fingerprint as the
+     * dialog's does (review w98-5). The default runs it at once.
+     */
+    gate: (() -> Unit) -> Unit = { it() },
 ) {
     if (orbit && actions != null) {
-        OrbitChatFormCard(pending, sessionName, actions, canAnswer, open, onDismiss, onAskAgain, modifier, seed, formContext)
+        OrbitChatFormCard(pending, sessionName, actions, canAnswer, open, onDismiss, onAskAgain, modifier, seed, formContext, gate)
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -171,7 +177,7 @@ fun ChatFormCard(
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
-                                onClick = { model.answer() },
+                                onClick = { gate { model.answer() } },
                                 enabled = !s.busy && s.ready,
                                 modifier = Modifier.testTag(FORM_ANSWER),
                             ) { Text(spec.submit ?: "Send answers") }

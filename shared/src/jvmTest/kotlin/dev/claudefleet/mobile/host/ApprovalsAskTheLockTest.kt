@@ -23,6 +23,9 @@ class ApprovalsAskTheLockTest {
         "missions.signGrant(",
         "vm.answerInWords(",
         "vm.answer(",
+        // Approve plan starts the agent changing code; the session's form is its question (review w98-5).
+        "planApprovedPrompt(",
+        "onFormSubmit = {",
     )
 
     @Test
@@ -32,5 +35,19 @@ class ApprovalsAskTheLockTest {
         }
         assertEquals(emptyList(), unguarded)
         for (call in calls) check(call in app) { "$call no longer in App.kt: update this list" }
+    }
+
+    /** The form card's submit buttons run through the gate the session screen is handed (review w98-5). */
+    @Test
+    fun the_form_cards_submit_through_their_gate() {
+        val bare = listOf(
+            "shared/src/commonMain/kotlin/dev/claudefleet/mobile/ui/ChatFormCard.kt",
+            "shared/src/commonMain/kotlin/dev/claudefleet/mobile/ui/OrbitChatForm.kt",
+        ).flatMap { path ->
+            Repo.file(path).readText().lines().filter { "model.answer()" in it && "gate {" !in it }.map { "$path: ${it.trim()}" }
+        }
+        assertEquals(emptyList(), bare)
+        val screen = Repo.file("shared/src/commonMain/kotlin/dev/claudefleet/mobile/ui/SessionScreen.kt").readText()
+        check("gate = onFormSubmit" in screen) { "the session screen no longer hands its form card the gate" }
     }
 }

@@ -3750,6 +3750,7 @@ private fun SessionRoute(
         showFoldHint = foldHintOwed,
         onFoldHintShown = { container.hints.markShown(Hints.DOUBLE_TAP) },
         onAnswerInWords = { answerGate.guard(answerLock, "Answer ${state.session?.displayName ?: "the session"}") { vm.answerInWords() } },
+        onFormSubmit = { submit -> answerGate.guard(answerLock, "Answer ${state.session?.displayName ?: "the session"}") { submit() } },
         onRetryNotSent = { vm.retryNotSent() },
         onEditNotSent = vm::editNotSent,
         onRetryLastTurn = { vm.retryLastTurn(it) },
@@ -3804,7 +3805,8 @@ private fun SessionRoute(
                 // Rendered, in the Files tab.
                 onRead = if (repoVm != null && caps.repoFiles) ({ selectTab(SessionTab.Files); repoVm.openFile(planReady.path); Unit }) else null,
                 // One prompt, kept by the hub until the agent is idle; the card goes once it is taken.
-                onApprove = if (caps.sendLater) ({ vm.sendLater(planApprovedPrompt(planReady.path)) { planVm.settle(planReady) }; Unit }) else null,
+                // "Approve plan" starts the agent changing code: through This phone's lock (review w98-5).
+                onApprove = if (caps.sendLater) ({ answerGate.guard(answerLock, "Approve the plan") { vm.sendLater(planApprovedPrompt(planReady.path)) { planVm.settle(planReady) } } }) else null,
                 onDismiss = { planVm.settle(planReady) },
             )
         } else {
