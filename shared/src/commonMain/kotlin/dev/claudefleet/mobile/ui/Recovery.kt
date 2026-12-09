@@ -47,7 +47,29 @@ import dev.claudefleet.mobile.ui.theme.OrbitTokens
  * [mayHaveRun]: the send went out and its outcome is unknown ([mayHaveRun]
  * of the failure), so the card must not say it was not sent.
  */
-data class NotSent(val text: String, val why: Friendly, val clientMsgId: String? = null, val mayHaveRun: Boolean = false)
+data class NotSent(
+    val text: String,
+    val why: Friendly,
+    val clientMsgId: String? = null,
+    val mayHaveRun: Boolean = false,
+    /**
+     * How many turns the conversation held opened by [text] when the send
+     * failed; -1 unknown. A [mayHaveRun] card whose text a later read carries
+     * once more went through and is cleared (review w92-1).
+     */
+    val seen: Int = -1,
+)
+
+/** The turns of [conversation] opened by [text], as a person typed it. */
+fun promptCount(conversation: dev.claudefleet.mobile.model.Conversation, text: String): Int {
+    val t = text.trim()
+    if (t.isEmpty()) return 0
+    return conversation.turns.count { it.prompt?.trim() == t }
+}
+
+/** [notSent] is a may-have-run card that [conversation] shows went through (review w92-1). */
+fun landedAfterAll(notSent: NotSent?, conversation: dev.claudefleet.mobile.model.Conversation): Boolean =
+    notSent != null && notSent.mayHaveRun && notSent.seen >= 0 && promptCount(conversation, notSent.text) > notSent.seen
 
 /**
  * An id for one prompt's send (`send_prompt { client_msg_id }`): kept with a

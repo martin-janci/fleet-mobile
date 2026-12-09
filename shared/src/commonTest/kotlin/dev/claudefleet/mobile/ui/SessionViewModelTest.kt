@@ -751,8 +751,11 @@ class SessionViewModelTest {
         actions.readFails = HubError.Tool("E_NOTFOUND", "session 42 is gone")
         vm.refresh().join()
         runCurrent()
-        assertEquals("E_NOTFOUND: session 42 is gone", vm.state.value.error?.details)
-        assertFalse(vm.state.value.errorFromSend, "a read's failure is not the composer's")
+        // Review w34-1: the read no longer takes the send's failure away from the box;
+        // its own failure is the header's ([SessionUiState.readError]).
+        assertEquals("E_NOTFOUND: session 42 is gone", vm.state.value.readError?.details)
+        assertEquals("E_BUSY: the session is mid-turn", vm.state.value.error?.details)
+        assertTrue(vm.state.value.errorFromSend, "the send's failure stays by the composer")
     }
 
     @Test
@@ -4292,6 +4295,23 @@ class SessionViewModelTest {
      * the first send's `client_msg_id`, which the hub replays when the first
      * one landed.
      */
+    /** Review w92-1: a "may have gone through" card goes once a read shows the prompt did. */
+    @Test
+    fun a_may_have_run_card_goes_once_the_conversation_shows_the_prompt() = runTest {
+        val actions = FakeActions()
+        actions.sendFails = HubError.Tool("E_SSH_TIMEOUT", "ssh timed out after 10s")
+        val vm = SessionViewModel(ID, FakeFleetState(), actions, backgroundScope, keepNotSent = true)
+        vm.onDraftChange("open the PR and deploy")
+        vm.send().join()
+        runCurrent()
+        assertTrue(vm.state.value.notSent!!.mayHaveRun)
+
+        actions.answer = Conversation(turns = listOf(ConvTurn(prompt = "open the PR and deploy")))
+        vm.refresh().join()
+        runCurrent()
+        assertNull(vm.state.value.notSent, "it went through: no Retry to type it twice")
+    }
+
     @Test
     fun a_send_that_may_have_run_says_so_and_retry_reuses_its_id() = runTest {
         val actions = FakeActions()
@@ -4881,6 +4901,35 @@ class SessionViewModelTest {
         assertEquals(listOf(1L, 2L), actions.cancelled)
     }
 
+    /** Review w92-4: a take-back whose answer was lost, then "not found", puts the words back. */
+    @Test
+    fun a_take_back_whose_answer_was_lost_puts_the_words_back() = runTest {
+        val fake = FakeActions()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuedPrompts(sessionId: Long, cancel: Long?): List<QueuedPrompt> {
+                if (cancel != null && lose) {
+                    lose = false
+                    fake.queuedPrompts(sessionId, cancel)
+                    throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                }
+                if (cancel != null) throw HubError.Tool("E_NOTFOUND", "no prompt 1 is waiting")
+                return fake.queuedPrompts(sessionId, null)
+            }
+        }
+        val vm = SessionViewModel(ID, FakeFleetState(tools = setOf("queue_prompt", "queued_prompts")), actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy it").join()
+        runCurrent()
+        vm.cancelQueued(1).join()
+        runCurrent()
+        assertNotNull(vm.state.value.error)
+        vm.cancelQueued(1).join()
+        runCurrent()
+        assertEquals("deploy it", vm.state.value.draft)
+        assertEquals("Taken back. It is in the box to edit.", vm.state.value.sendLaterNotice)
+    }
+
     @Test
     fun a_take_back_after_it_went_out_says_so() = runTest {
         val gone = object : SessionActions by FakeActions() {
@@ -4943,6 +4992,31 @@ class SessionViewModelTest {
         runCurrent()
         assertEquals(1, accepted)
         assertEquals(listOf("go"), actions.queuedSent)
+    }
+
+    /**
+     * Review w34-1: a read (a working row's frames fire one a second) no longer
+     * wipes an action's failure; a read's own failure is the empty state's.
+     */
+    @Test
+    fun a_read_after_a_failed_action_leaves_its_failure_up() = runTest {
+        val refusing = object : SessionActions by FakeActions() {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming): QueuePromptResult =
+                throw HubError.Tool("E_INVALID", "no")
+        }
+        val vm = SessionViewModel(ID, FakeFleetState(tools = setOf("queue_prompt", "queued_prompts")), refusing, backgroundScope)
+        runCurrent()
+        vm.sendLater("keep me", SendLaterTiming()).join()
+        runCurrent()
+        val failure = vm.state.value.error
+        assertNotNull(failure)
+        vm.refresh().join()
+        runCurrent()
+        assertEquals(failure, vm.state.value.error, "the read left the action's failure up")
+        assertNull(vm.state.value.readError, "and is not a read failure")
+        vm.dismissError()
+        runCurrent()
+        assertNull(vm.state.value.error)
     }
 
     // ---- Control's queued composer (Control review F4/F19) ----
@@ -5560,6 +5634,38 @@ class SessionViewModelTest {
         vm.send().join()
         runCurrent()
         assertTrue(ids[2] != ids[0], "new words are a new send")
+    }
+
+    /** Review w54-4: Send later pressed again after a lost answer repeats the first call: its id and its time. */
+    @Test
+    fun send_later_again_after_a_lost_answer_repeats_the_first_call() = runTest {
+        val fake = FakeActions()
+        val calls = mutableListOf<Pair<String, SendLaterTiming>>()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming, clientMsgId: String): QueuePromptResult {
+                calls += clientMsgId to timing
+                if (lose) throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                return fake.queuePrompt(sessionId, prompt, timing)
+            }
+        }
+        val fleet = FakeFleetState(tools = setOf("queue_prompt", "queued_prompts"))
+        fleet.capabilities.value = fleet.capabilities.value.copy(
+            tools = fleet.capabilities.value.tools,
+            params = mapOf("queue_prompt" to setOf("session_id", "prompt", "client_msg_id", "not_before")),
+        )
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 5_000)).join()
+        runCurrent()
+        lose = false
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 5_060)).join()
+        runCurrent()
+        assertEquals(2, calls.size)
+        assertEquals(calls[0], calls[1], "the same id and the first time")
+        vm.sendLater("deploy", SendLaterTiming(notBefore = 9_000)).join()
+        runCurrent()
+        assertTrue(calls[2].first != calls[0].first, "answered: the next is a new send")
     }
 }
 

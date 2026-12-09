@@ -150,7 +150,14 @@ data class SessionUiState(
      * answers a probe): nothing on screen moves until it is back.
      */
     val streaming: Boolean = true,
+    /** An action's failure, else the last conversation read's ([readError]): the banner. */
     val error: Friendly? = null,
+    /**
+     * The last conversation read failed. Its own slot (review w34-1): the reads
+     * a working row's frames fire set and clear only this, never an action's
+     * failure, and the empty state says "Couldn't load" only for this.
+     */
+    val readError: Friendly? = null,
     /** True when the last read said [NO_TRANSCRIPT]: nothing has been said yet, not a failure. */
     val silent: Boolean = false,
     /**
@@ -555,6 +562,9 @@ internal fun queuesSendNow(queuesWhileWorking: Boolean, claudeStatus: String?): 
  *   every existing caller in this file's own tests keeps compiling without
  *   naming one; every real caller supplies the container's own instance.
  */
+/** How long a lost Send later's id and time are repeated, as the hub replays an id (the desktop's 10 min). */
+internal const val SEND_LATER_RETRY_SECS: Long = 600
+
 class SessionViewModel(
     private val sessionId: Long,
     private val fleet: FleetState,
@@ -627,6 +637,8 @@ class SessionViewModel(
         val refreshing: Boolean = false,
         val sending: Boolean = false,
         val error: Friendly? = null,
+        /** The last conversation read's failure; see [SessionUiState.readError]. */
+        val readError: Friendly? = null,
         val silent: Boolean = false,
         /**
          * What the screen last reported through [onAtBottom]. Starts true:
@@ -1165,7 +1177,7 @@ class SessionViewModel(
      * or a read that failed, rather than a refresh.
      */
     fun dismissError() {
-        local.update { it.copy(error = null) }
+        local.update { it.copy(error = null, readError = null) }
     }
 
     /**
@@ -1661,7 +1673,13 @@ class SessionViewModel(
             val failure = friendlyWrite(t)
             if (keep) {
                 // The New bar: kept in the conversation, marked, with Retry and Edit.
-                local.update { it.copy(sending = false, pending = null, notSent = NotSent(text, failure, clientMsgId, unknown)) }
+                local.update {
+                    it.copy(
+                        sending = false,
+                        pending = null,
+                        notSent = NotSent(text, failure, clientMsgId, unknown, seen = if (unknown) promptCount(it.conversation, text) else -1),
+                    )
+                }
                 // Read the conversation again, so whether it landed is there to see.
                 if (unknown) {
                     try {
@@ -1822,8 +1840,22 @@ class SessionViewModel(
             return@launch
         }
         local.update { it.copy(busy = true, error = null, sendLaterNotice = null) }
+        // A press after a lost answer repeats the first call, its id and its
+        // computed time, so the hub replays it instead of keeping a second copy
+        // (review w54-4, the desktop's `SendLaterAttempt`).
+        val now = clock()
+        val shape = SendLaterShape(body, timing.notBefore != null, timing.untilLimitReset, timing.skipIfArchived)
+        val withId = caps.accepts(HubCapabilities.QUEUE_PROMPT, "client_msg_id")
+        val attempt = sendLaterAttempt?.takeIf { it.shape == shape && now - it.at <= SEND_LATER_RETRY_SECS }
+            ?: SendLaterAttempt(shape, newPromptSendId(now), timing, now)
+        sendLaterAttempt = attempt
         try {
-            val r = actions.queuePrompt(sessionId, body, timing)
+            val r = if (withId) {
+                actions.queuePrompt(sessionId, body, attempt.timing, attempt.id)
+            } else {
+                actions.queuePrompt(sessionId, body, timing)
+            }
+            sendLaterAttempt = null
             onAccepted()
             val notice = when {
                 r.delivered -> "Sent now: the session was idle."
@@ -1836,11 +1868,21 @@ class SessionViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
+            // Only a press whose outcome is unknown is repeated under its id.
+            if (!mayHaveRun(t)) sendLaterAttempt = null
             local.update { it.copy(error = friendly(t)) }
         } finally {
             local.update { it.copy(busy = false) }
         }
     }
+
+    /** What makes two Send later presses the same: the text and the kind of time chosen. */
+    private data class SendLaterShape(val body: String, val at: Boolean, val untilLimitReset: Boolean, val skipIfArchived: Boolean)
+
+    private data class SendLaterAttempt(val shape: SendLaterShape, val id: String, val timing: SendLaterTiming, val at: Long)
+
+    /** The last Send later whose answer was lost, kept [SEND_LATER_RETRY_SECS] (review w54-4). */
+    private var sendLaterAttempt: SendLaterAttempt? = null
 
     private suspend fun touchViewed() {
         if (!fleet.capabilities.value.touchViewed || readOnly) return
@@ -1876,6 +1918,23 @@ class SessionViewModel(
     /** Take-backs in flight, so a double tap cancels once. */
     private val takingBack = mutableSetOf<Long>()
 
+    /**
+     * Take-backs whose answer was lost (the cancel may have landed), with the
+     * words to put back: a later "not found" for one of them is this phone's
+     * own take-back, not a prompt that went out (review w92-4).
+     */
+    private val uncertainTakeBacks = mutableMapOf<Long, String?>()
+
+    private fun putBack(text: String?) {
+        local.update {
+            it.copy(
+                draft = text?.let { t -> appendToDraft(it.draft, t) } ?: it.draft,
+                sendLaterNotice = if (text != null) "Taken back. It is in the box to edit." else "Taken back.",
+                error = null,
+            )
+        }
+    }
+
     /** Take a waiting prompt back before the session gets it. */
     fun cancelQueued(id: Long): Job = scope.launch {
         if (!fleet.capabilities.value.sendLater || readOnly || !connected()) return@launch
@@ -1885,30 +1944,34 @@ class SessionViewModel(
         // The hub stores a paired phone's text under its untrusted-input line,
         // which is the hub's, not the person's; fleet's own digests are not
         // theirs to take back into the box at all.
-        val text = takenBackText(local.value.queued.firstOrNull { it.id == id }?.body)
+        val text = takenBackText(local.value.queued.firstOrNull { it.id == id }?.body) ?: uncertainTakeBacks[id]
         try {
             queuedGeneration++
             val left = actions.queuedPrompts(sessionId, cancel = id)
             queuedGeneration++
-            local.update {
-                it.copy(
-                    queued = left.filter { q -> q.waiting },
-                    draft = text?.let { t -> appendToDraft(it.draft, t) } ?: it.draft,
-                    sendLaterNotice = if (text != null) "Taken back. It is in the box to edit." else "Taken back.",
-                )
-            }
+            uncertainTakeBacks.remove(id)
+            local.update { it.copy(queued = left.filter { q -> q.waiting }) }
+            putBack(text)
         } catch (e: CancellationException) {
             throw e
         } catch (e: HubError.Tool) {
             if (e.code == "E_NOTFOUND") {
-                // It went out (or was taken back already) before this tap.
-                local.update { it.copy(sendLaterNotice = "It already went out.") }
+                if (uncertainTakeBacks.containsKey(id)) {
+                    // The first tap's cancel landed; its answer was lost (review w92-4).
+                    uncertainTakeBacks.remove(id)
+                    putBack(text)
+                } else {
+                    // It went out (or was taken back already) before this tap.
+                    local.update { it.copy(sendLaterNotice = "It already went out.") }
+                }
                 loadQueued()
             } else {
                 local.update { it.copy(error = friendly(e)) }
+                if (mayHaveRun(e)) uncertainTakeBacks[id] = text
             }
         } catch (t: Throwable) {
-            local.update { it.copy(error = friendly(t)) }
+            local.update { it.copy(error = friendlyWrite(t)) }
+            if (mayHaveRun(t)) uncertainTakeBacks[id] = text
         } finally {
             takingBack.remove(id)
         }
@@ -2438,7 +2501,14 @@ class SessionViewModel(
      */
     private fun runManagedThen(guard: () -> Boolean, call: suspend () -> Friendly?): Job = scope.launch {
         val l = local.value
-        if (!guard() || !connected() || !idle(l.sending, l.answering, l.busy)) return@launch
+        if (!guard()) return@launch
+        if (!connected() || !idle(l.sending, l.answering, l.busy)) {
+            // Confirmed and then dropped in silence was the bug: say why (review w51-5).
+            orbitMenuNote(l.busy, connected(), l.sending, l.answering)?.let { why ->
+                local.update { it.copy(error = Friendly("Not done yet", why, isError = false)) }
+            }
+            return@launch
+        }
         local.update { it.copy(busy = true, error = null) }
         try {
             val after = call()
@@ -2572,7 +2642,7 @@ class SessionViewModel(
                 }
             }
         }
-        local.update { it.copy(error = null) }
+        local.update { it.copy(readError = null) }
         if (created != null) scope.launch { runGeneration(target) }
         target.done.await()
     }
@@ -2624,8 +2694,10 @@ class SessionViewModel(
                     val tailGrew = appended.tailMarker() != current.conversation.tailMarker()
                     current.copy(
                         conversation = appended,
+                        // A "may have gone through" whose prompt the read now shows did (review w92-1).
+                        notSent = if (landedAfterAll(current.notSent, appended)) null else current.notSent,
                         loaded = true,
-                        error = null,
+                        readError = null,
                         silent = false,
                         newReply = current.newReply || (tailGrew && !current.atBottom),
                         unseen = if (current.atBottom) {
@@ -2656,7 +2728,7 @@ class SessionViewModel(
             local.update { it.copy(
                 loaded = true,
                 silent = t is HubError.Tool && t.code == NO_TRANSCRIPT,
-                error = f.takeIf { e -> e.isError },
+                readError = f.takeIf { e -> e.isError },
             ) }
         } finally {
             // `NonCancellable`: this must clear the outstanding flags and
@@ -2717,7 +2789,8 @@ class SessionViewModel(
         connected = isConnected(status, probed),
         hubReachable = probed,
         streaming = status is ConnectionStatus.Connected,
-        error = l.error,
+        error = l.error ?: l.readError,
+        readError = l.readError,
         silent = l.silent,
         newReply = l.newReply,
         unseen = l.unseen,

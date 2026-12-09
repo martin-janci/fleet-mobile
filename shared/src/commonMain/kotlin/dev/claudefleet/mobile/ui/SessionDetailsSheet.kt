@@ -241,7 +241,7 @@ fun SessionDetailsList(
             if (shown.isEmpty() && !state.loading) {
                 item { Quiet(if (state.events.isEmpty()) "No events recorded yet." else "Nothing in these filters.") }
             }
-            items(shown, key = { "event:${it.id}" }) { EventLine(it, state.nowSeconds) }
+            items(shown, key = { "event:${it.id}" }) { EventLine(it, state.nowSeconds, state.accountNames) }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
@@ -383,7 +383,7 @@ private fun TaskLine(task: FleetTask, state: SessionDetailsUiState, sessions: Li
 }
 
 @Composable
-private fun EventLine(event: SessionEvent, now: Long) {
+private fun EventLine(event: SessionEvent, now: Long, accountNames: Map<String, String> = emptyMap()) {
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Text(
             relativeTime(event.at, now) ?: "",
@@ -398,7 +398,8 @@ private fun EventLine(event: SessionEvent, now: Long) {
                 fontWeight = FontWeight.Bold,
                 color = if (eventCategory(event) == EventCategory.Errors) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
-            shortDetail(event.detail).takeIf { it.isNotEmpty() }?.let {
+            // An automatic switch in words, not its JSON (review w83-5).
+            (switchLine(event, accountNames::get) ?: shortDetail(event.detail)).takeIf { it.isNotEmpty() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

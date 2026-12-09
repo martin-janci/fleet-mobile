@@ -768,8 +768,9 @@ fun SessionScreen(
             } else {
                 ConnectionBanner(status, state.hubReachable)
             }
-            // A send's failure is drawn by the composer, where the thumb is.
-            if (!state.errorFromSend) ErrorBanner(state.error, onDismiss = onDismissError)
+            // A send's failure is the composer's; a read's failing meanwhile still shows here (review w34-1).
+            val headerError = if (state.errorFromSend) state.readError else state.error
+            ErrorBanner(headerError, onDismiss = onDismissError)
             ErrorBanner(notice, onDismiss = onDismissNotice)
             state.hostTrouble?.let { HostTroubleStrip(it) }
             // Behind an open sheet a banner cannot be read: the sheet shows it instead.
@@ -2827,7 +2828,8 @@ private val RESULT_FOLDED_HEIGHT = 160.dp
 private fun EmptyConversation(state: SessionUiState, onRetry: () -> Unit = {}) {
     // A read that failed is not an empty conversation: saying "No turns yet"
     // about a busy session the phone could not reach was simply untrue.
-    val failed = state.error != null && !state.errorFromSend && state.session?.kind != "shell"
+    // Only a read's failure: an action's failure is not a conversation that failed to load (review w34-1).
+    val failed = state.readError != null && state.session?.kind != "shell"
     val text = when {
         // Before the stream's first list (a cold start from a notification),
         // a missing row is not yet news (review r09 F9).

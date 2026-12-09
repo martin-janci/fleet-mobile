@@ -215,6 +215,23 @@ fun fixCardNote(autofix: Boolean, canApply: Boolean): String = when {
 fun findingTitle(f: AutofixFinding): String = f.title?.takeIf { it.isNotBlank() } ?: f.kind
 
 /** What the subject names, in words: "host mercury", "session #12". */
+/**
+ * The login a sign-in finding (`action: login`) is about (review w87-2): the
+ * subject session's profile when the session is listed, else the host's own
+ * login. Null for any other finding or a host this phone does not list.
+ */
+fun autofixLogin(
+    f: AutofixFinding,
+    sessions: List<dev.claudefleet.mobile.model.SessionRow>,
+    hosts: List<dev.claudefleet.mobile.model.HostRow>,
+): dev.claudefleet.mobile.model.LoginTarget? {
+    val alias = f.action?.host?.takeIf { f.action.action == "login" } ?: return null
+    val host = hosts.firstOrNull { it.alias == alias } ?: return null
+    val sessionId = f.subject.takeIf { it.startsWith("session:") }?.substringAfter(':')?.toLongOrNull()
+    val profile = sessionId?.let { id -> sessions.firstOrNull { it.id == id && it.hostAlias == alias } }?.claudeProfile
+    return dev.claudefleet.mobile.model.loginTarget(host, profile)
+}
+
 fun subjectWords(subject: String): String {
     val k = subject.substringBefore(':', "")
     val v = subject.substringAfter(':', "")

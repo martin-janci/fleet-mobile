@@ -183,7 +183,8 @@ fun RepoBody(
                 Text(
                     listOfNotNull(
                         state.session?.branch,
-                        state.changes?.takeIf { it.isNotEmpty() }?.let { "${it.count { c -> !c.staged }} not committed" },
+                        // Staged is not committed either (review w87-3): every change counts.
+                        state.changes?.takeIf { it.isNotEmpty() }?.let { "${it.size} not committed" },
                         state.branch?.let(::branchLine),
                     )
                         .joinToString(" · "),
@@ -799,10 +800,16 @@ internal fun isMarkdown(path: String): Boolean =
  * where each match has a line to scroll to; closing Find leaves the switch
  * where Find put it.
  */
+/** Above this many characters a Markdown file opens as Source, not Rendered (review w67-3). */
+internal const val RENDERED_MARKDOWN_MAX_CHARS: Int = 64 * 1024
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColumnScope.FilePane(path: String, content: FileContent?, state: RepoUiState, handlers: RepoHandlers) {
-    var source by remember(path) { mutableStateOf(false) }
+    // A big Markdown file opens as Source: rendering lays every block out at
+    // once on the main thread, where Source is a lazy list (review w67-3).
+    val big = (content?.content?.length ?: 0) > RENDERED_MARKDOWN_MAX_CHARS
+    var source by remember(path, big) { mutableStateOf(big) }
     var findOpen by remember(path) { mutableStateOf(false) }
     var findQuery by remember(path) { mutableStateOf("") }
     var findAt by remember(path) { mutableStateOf(0) }
@@ -852,6 +859,7 @@ private fun ColumnScope.FilePane(path: String, content: FileContent?, state: Rep
             content.isDir -> Quiet("A folder.")
             content.binary -> Quiet(binaryFileNote(content, state.canSendFile))
             markdown && !source -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                if (big) item { Quiet("A long file: Rendered may take a moment.") }
                 item { MarkdownText(content.content, modifier = Modifier.padding(16.dp)) }
                 if (content.truncated) item { Quiet("Cut short by the hub — the rest is not shown.") }
             }
