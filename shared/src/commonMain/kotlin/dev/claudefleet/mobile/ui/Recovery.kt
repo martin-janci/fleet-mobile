@@ -72,6 +72,33 @@ fun landedAfterAll(notSent: NotSent?, conversation: dev.claudefleet.mobile.model
     notSent != null && notSent.mayHaveRun && notSent.seen >= 0 && promptCount(conversation, notSent.text) > notSent.seen
 
 /**
+ * [notSent] for [wider], a read that takes the place of [held] with older turns
+ * before it ("Load older"): the copies of its words among those older turns
+ * were there before the send, so they join [NotSent.seen] and are not read as
+ * a landing (review w98-2). The older turns are the ones before [held]'s first
+ * prompt, found in [wider] by its `prompt_uuid` (else its words and time).
+ */
+fun rebasedForWiderWindow(
+    notSent: NotSent?,
+    held: dev.claudefleet.mobile.model.Conversation,
+    wider: dev.claudefleet.mobile.model.Conversation,
+): NotSent? {
+    if (notSent == null || notSent.seen < 0) return notSent
+    val t = notSent.text.trim()
+    val k = held.turns.indexOfFirst { it.promptUuid != null || it.prompt != null }
+    val first = held.turns.getOrNull(k)
+    val w = if (first == null) -1 else wider.turns.indexOfFirst {
+        if (first.promptUuid != null) it.promptUuid == first.promptUuid else it.prompt == first.prompt && it.at == first.at
+    }
+    val extra = if (w >= k && k >= 0) {
+        wider.turns.subList(0, w - k).count { it.prompt?.trim() == t }
+    } else {
+        (promptCount(wider, t) - promptCount(held, t)).coerceAtLeast(0)
+    }
+    return notSent.copy(seen = notSent.seen + extra)
+}
+
+/**
  * An id for one prompt's send (`send_prompt { client_msg_id }`): kept with a
  * [NotSent] until the send is answered, so Retry after a lost answer types
  * nothing twice.

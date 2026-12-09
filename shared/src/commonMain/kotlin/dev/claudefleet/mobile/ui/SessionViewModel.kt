@@ -2273,8 +2273,11 @@ class SessionViewModel(
             fetchLock.withLock {
                 val wide = actions.conversation(sessionId, turns = OLDER_TURNS)
                 local.update {
+                    val widen = wide.turns.size >= it.conversation.turns.size
                     it.copy(
-                        conversation = if (wide.turns.size >= it.conversation.turns.size) wide else it.conversation,
+                        conversation = if (widen) wide else it.conversation,
+                        // Older copies of a may-have-run prompt are not a landing (review w98-2).
+                        notSent = if (widen) rebasedForWiderWindow(it.notSent, it.conversation, wide) else it.notSent,
                         olderLoaded = true,
                         loadingOlder = false,
                     )

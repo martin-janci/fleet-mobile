@@ -4318,6 +4318,33 @@ class SessionViewModelTest {
         assertNull(vm.state.value.notSent, "it went through: no Retry to type it twice")
     }
 
+    /** Review w98-2: Load older bringing in an earlier copy of the words is not a landing. */
+    @Test
+    fun load_older_with_an_earlier_copy_of_a_may_have_run_prompt_keeps_the_card() = runTest {
+        val actions = FakeActions()
+        actions.answer = Conversation(turns = listOf(ConvTurn(prompt = "go on", at = "t3")), truncated = true)
+        actions.sendFails = HubError.Tool("E_SSH_TIMEOUT", "ssh timed out after 10s")
+        val vm = SessionViewModel(ID, FakeFleetState(), actions, backgroundScope, keepNotSent = true)
+        vm.load().join()
+        runCurrent()
+        vm.onDraftChange("go on")
+        vm.send().join()
+        runCurrent()
+        assertEquals(1, vm.state.value.notSent!!.seen)
+
+        actions.answer = Conversation(turns = listOf(ConvTurn(prompt = "go on", at = "t1"), ConvTurn(prompt = "b", at = "t2"), ConvTurn(prompt = "go on", at = "t3")))
+        vm.loadOlder().join()
+        runCurrent()
+        vm.refresh().join()
+        runCurrent()
+        assertNotNull(vm.state.value.notSent, "an older \"go on\" is not the one that may have gone through")
+
+        actions.answer = Conversation(turns = actions.answer.turns + ConvTurn(prompt = "go on", at = "t4"))
+        vm.refresh().join()
+        runCurrent()
+        assertNull(vm.state.value.notSent, "a new one is")
+    }
+
     @Test
     fun a_send_that_may_have_run_says_so_and_retry_reuses_its_id() = runTest {
         val actions = FakeActions()
