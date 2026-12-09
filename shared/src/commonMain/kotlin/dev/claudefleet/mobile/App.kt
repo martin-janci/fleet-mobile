@@ -154,6 +154,7 @@ import dev.claudefleet.mobile.model.loginEscalations
 import dev.claudefleet.mobile.ui.FormContext
 import dev.claudefleet.mobile.ui.ControlForms
 import dev.claudefleet.mobile.ui.ControlHeader
+import dev.claudefleet.mobile.ui.ControlRestartAction
 import dev.claudefleet.mobile.ui.ControlViewModel
 import dev.claudefleet.mobile.ui.MissionsUiState
 import dev.claudefleet.mobile.ui.ControlViews
@@ -1318,6 +1319,7 @@ private fun ControlTab(
                         ControlHeader(subtitle, views, actions = {
                             // The dial is a setting, not news: it sits in the header (2026-11-11).
                             if (autonomyOn) AutonomyChip(autonomyState, onSet = { autonomy.set(it); Unit }, onDismissError = autonomy::dismissError, short = true)
+                            ControlRestartAction(controlState, onRestart = { control.restart(); Unit })
                         })
                         ErrorBanner(controlState.error, onDismiss = control::dismissError)
                         // What needs the person, what Control handed out (with its newest plan, claude-fleet #914)

@@ -54,6 +54,7 @@ private class RoomControl(var status: OperatorStatus) : ControlActions, AgentAct
     override suspend fun answer(nonce: String, approved: Boolean): Boolean = true
     override suspend fun handoffs(limit: Int): List<ControlHandoff> = emptyList()
     override suspend fun ensureOperator(): SessionRow = SessionRow(id = 5)
+    override suspend fun restart(sessionId: Long) {}
 }
 
 private class SteerCalls : SessionActions {
