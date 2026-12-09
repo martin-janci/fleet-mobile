@@ -4960,7 +4960,40 @@ class SessionViewModelTest {
         vm.cancelQueued(1).join()
         runCurrent()
         assertEquals("deploy it", vm.state.value.draft)
-        assertEquals("Taken back. It is in the box to edit.", vm.state.value.sendLaterNotice)
+        // Review w98-3: the hub's list drops a prompt taken back and one typed
+        // alike, so the phone does not claim which it was.
+        assertEquals(
+            "No longer waiting: taken back, or it went out. It is in the box; check the conversation before sending it again.",
+            vm.state.value.sendLaterNotice,
+        )
+    }
+
+    /** Review w98-3: after a lost take-back, a prompt the list shows as failed is said as failed. */
+    @Test
+    fun a_lost_take_back_of_a_prompt_whose_typing_failed_says_so() = runTest {
+        val fake = FakeActions()
+        var lose = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuedPrompts(sessionId: Long, cancel: Long?): List<QueuedPrompt> {
+                if (cancel != null && lose) {
+                    lose = false
+                    throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+                }
+                if (cancel != null) throw HubError.Tool("E_NOTFOUND", "no prompt 1 is waiting")
+                val rows = fake.queuedPrompts(sessionId, null)
+                return if (lose) rows else rows.map { it.copy(failedAt = 7, error = "pane gone") }
+            }
+        }
+        val vm = SessionViewModel(ID, FakeFleetState(tools = setOf("queue_prompt", "queued_prompts")), actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy it").join()
+        runCurrent()
+        vm.cancelQueued(1).join()
+        runCurrent()
+        vm.cancelQueued(1).join()
+        runCurrent()
+        assertEquals("deploy it", vm.state.value.draft)
+        assertEquals("It did not go in: typing it failed. It is in the box to edit.", vm.state.value.sendLaterNotice)
     }
 
     @Test

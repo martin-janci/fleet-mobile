@@ -1927,11 +1927,11 @@ class SessionViewModel(
      */
     private val uncertainTakeBacks = mutableMapOf<Long, String?>()
 
-    private fun putBack(text: String?) {
+    private fun putBack(text: String?, notice: String? = null) {
         local.update {
             it.copy(
                 draft = text?.let { t -> appendToDraft(it.draft, t) } ?: it.draft,
-                sendLaterNotice = if (text != null) "Taken back. It is in the box to edit." else "Taken back.",
+                sendLaterNotice = notice ?: if (text != null) "Taken back. It is in the box to edit." else "Taken back.",
                 error = null,
             )
         }
@@ -1959,9 +1959,22 @@ class SessionViewModel(
         } catch (e: HubError.Tool) {
             if (e.code == "E_NOTFOUND") {
                 if (uncertainTakeBacks.containsKey(id)) {
-                    // The first tap's cancel landed; its answer was lost (review w92-4).
+                    // The first tap's answer was lost: its cancel may have
+                    // landed (review w92-4), or failed before the hub acted
+                    // and the prompt then went out (review w98-3). The list
+                    // keeps a prompt whose typing failed; one taken back and
+                    // one typed both leave it, so those two are not told apart
+                    // and the notice says so rather than "Taken back".
                     uncertainTakeBacks.remove(id)
-                    putBack(text)
+                    val row = orNullUnlessCancelled { actions.queuedPrompts(sessionId) }?.firstOrNull { it.id == id }
+                    putBack(
+                        text,
+                        when {
+                            row?.failedAt != null -> "It did not go in: typing it failed." + if (text != null) " It is in the box to edit." else ""
+                            text != null -> "No longer waiting: taken back, or it went out. It is in the box; check the conversation before sending it again."
+                            else -> "No longer waiting: taken back, or it went out."
+                        },
+                    )
                 } else {
                     // It went out (or was taken back already) before this tap.
                     local.update { it.copy(sendLaterNotice = "It already went out.") }
