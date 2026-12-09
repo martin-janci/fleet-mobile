@@ -860,6 +860,16 @@ class SessionViewModel(
                     local.update { l -> if (l.spentSuggestion != null && l.spentSuggestion != now) l.copy(spentSuggestion = null) else l }
                 }
         }
+        // An action that failed before it left the phone ("Cannot reach the
+        // hub") ran nothing: once the stream is back, that banner is not true
+        // any more. Reads clear only their own `readError`, so this is where it
+        // goes; a "May have gone through" stays for the person to check
+        // (review w98-6, as SessionsViewModel's w34-2).
+        scope.launch {
+            fleet.status.map { it is ConnectionStatus.Connected }.distinctUntilChanged().collect { up ->
+                if (up) local.update { l -> if (l.error?.neverSent == true) l.copy(error = null) else l }
+            }
+        }
         // This screen's own repair steps, by its token; another device's
         // repair is not this screen's business.
         scope.launch {
@@ -1327,7 +1337,8 @@ class SessionViewModel(
         } catch (_: Throwable) {
             // The card stays held back; a failed re-read changes nothing here.
         }
-        // The read clears the banner as it starts, so the note goes up after it.
+        // A read clears only its own `readError` (review w34-1), so the note
+        // set above stays; it is set again in case anything replaced it meanwhile.
         if (note != null) local.update { it.copy(error = note) }
     }
 
@@ -2514,8 +2525,9 @@ class SessionViewModel(
 
     /**
      * [runManaged] for a call that can succeed and still have something to
-     * say: what [call] answers is put on the banner AFTER the follow-up read,
-     * since a read that lands clears the banner (it is about reads and sends).
+     * say: what [call] answers is put on the banner AFTER the follow-up read.
+     * A read clears only its own `readError` (review w34-1), and a reconnect
+     * an action failure that never left the phone (review w98-6).
      */
     private fun runManagedThen(guard: () -> Boolean, call: suspend () -> Friendly?): Job = scope.launch {
         val l = local.value

@@ -11,7 +11,18 @@ import kotlinx.serialization.json.contentOrNull
 import dev.claudefleet.mobile.model.leftPct
 
 /** What a banner shows: a title, a sentence, and the raw hub text behind a Details expander. */
-data class Friendly(val title: String, val body: String, val isError: Boolean, val details: String? = null) {
+data class Friendly(
+    val title: String,
+    val body: String,
+    val isError: Boolean,
+    val details: String? = null,
+    /**
+     * A transport failure from before the request left the phone
+     * ([HubError.Transport.neverSent]): nothing ran, so once the hub answers
+     * again the banner is no longer true (review w98-6).
+     */
+    val neverSent: Boolean = false,
+) {
     /**
      * Both halves on one line, for a notice with no Details expander (review
      * w34-5): "$title. $body", or "$title: $details" where the body only
@@ -140,6 +151,7 @@ private fun friendlyWords(t: Throwable): Friendly {
             "Check the network and the hub address.",
             isError = true,
             details = raw,
+            neverSent = t.neverSent,
         )
         is HubError -> Friendly(
             "The hub answered oddly",

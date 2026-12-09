@@ -3851,6 +3851,38 @@ class SessionViewModelTest {
         assertFalse(vm.state.value.canLoadOlder, "the widest window is read once")
     }
 
+    /** Review w98-6: "Cannot reach the hub" for an action that never left goes once the stream is back; "may have gone through" stays. */
+    @Test
+    fun an_action_that_never_left_loses_its_banner_on_reconnect() = runTest {
+        val fake = FakeActions()
+        var fail: Throwable = HubError.Transport(ConnectException())
+        val actions = object : SessionActions by fake {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming): QueuePromptResult = throw fail
+        }
+        val fleet = FakeFleetState(tools = setOf("queue_prompt", "queued_prompts"))
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        runCurrent()
+        vm.sendLater("deploy").join()
+        runCurrent()
+        assertEquals("Cannot reach the hub", vm.state.value.error?.title)
+        fleet.status.value = ConnectionStatus.Offline("not connected")
+        runCurrent()
+        fleet.status.value = ConnectionStatus.Connected("0.9.3")
+        runCurrent()
+        assertNull(vm.state.value.error, "nothing ran, and the hub answers again")
+
+        fail = HubError.Tool("E_SSH_TIMEOUT", "timed out")
+        vm.sendLater("deploy").join()
+        runCurrent()
+        val kept = vm.state.value.error
+        assertNotNull(kept)
+        fleet.status.value = ConnectionStatus.Offline("not connected")
+        runCurrent()
+        fleet.status.value = ConnectionStatus.Connected("0.9.3")
+        runCurrent()
+        assertEquals(kept, vm.state.value.error, "one that may have run is the person's to check")
+    }
+
     @Test
     fun a_conversation_with_nothing_older_offers_no_load_older() = runTest {
         val actions = FakeActions()
