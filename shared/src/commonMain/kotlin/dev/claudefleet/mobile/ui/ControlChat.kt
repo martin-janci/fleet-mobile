@@ -50,7 +50,10 @@ import dev.claudefleet.mobile.model.FollowMark
 import dev.claudefleet.mobile.model.followMarks
 import dev.claudefleet.mobile.model.approvalWords
 import dev.claudefleet.mobile.model.SessionRow
+import dev.claudefleet.mobile.model.OperatorLoginView
 import dev.claudefleet.mobile.model.OperatorStatus
+import dev.claudefleet.mobile.model.PinnedLogin
+import dev.claudefleet.mobile.model.loginLabel
 import dev.claudefleet.mobile.model.QueuedPrompt
 import dev.claudefleet.mobile.model.queuedChipText
 import dev.claudefleet.mobile.net.HubCapabilities
@@ -130,7 +133,22 @@ data class ControlUiState(
     val refreshing: Boolean = false,
     /** A Restart ([ControlViewModel.restart]) is in flight. */
     val restarting: Boolean = false,
+    /** The host and login a person chose for Control; null = Automatic (Martin, 2026-12-12). */
+    val pinned: PinnedLogin? = null,
+    /** The hub lets this device choose Control's login (`operator_login` is listed). */
+    val loginChoosable: Boolean = false,
+    /** The logins Control could take, read when the picker opens; null until then. */
+    val logins: OperatorLoginView? = null,
+    /** The picker is reading the logins. */
+    val loadingLogins: Boolean = false,
+    /** A choice ([ControlViewModel.chooseLogin]) is in flight: the hub restarts Control under it. */
+    val choosingLogin: Boolean = false,
+    /** Why the last choice or list read failed, for the picker. */
+    val loginError: String? = null,
 ) {
+    /** The picker may be offered: the hub has the tool, is up, and Control has a session. */
+    val canChooseLogin: Boolean get() = loginChoosable && available && connected && sessionId != null && !restarting && !waking
+
     /** Restart may be offered: Control has a session and the hub is up (Martin, 2026-12-09). */
     val canRestart: Boolean get() = available && connected && sessionId != null && !restarting && !waking
 
@@ -215,6 +233,10 @@ class ControlViewModel(
         val hidden: Set<String> = emptySet(),
         val refreshing: Boolean = false,
         val restarting: Boolean = false,
+        val logins: OperatorLoginView? = null,
+        val loadingLogins: Boolean = false,
+        val choosingLogin: Boolean = false,
+        val loginError: String? = null,
     )
 
     private val local = MutableStateFlow(Local())
@@ -255,6 +277,12 @@ class ControlViewModel(
             statusFailed = l.statusFailed,
             refreshing = l.refreshing,
             restarting = l.restarting,
+            pinned = op?.pinned,
+            loginChoosable = caps.operatorLogin,
+            logins = l.logins,
+            loadingLogins = l.loadingLogins,
+            choosingLogin = l.choosingLogin,
+            loginError = l.loginError,
         )
     }
 
@@ -404,6 +432,46 @@ class ControlViewModel(
                     friendly(t)
                 }
                 local.update { it.copy(restarting = false, error = words) }
+            }
+            readStatus()
+        }
+    }
+
+    /** Read the logins Control could run under, for the picker (Martin, 2026-12-12). */
+    fun loadLogins(): Job? {
+        if (!state.value.canChooseLogin || local.value.loadingLogins) return null
+        local.update { it.copy(loadingLogins = true, loginError = null) }
+        return scope.launch {
+            try {
+                val v = actions.logins()
+                local.update { it.copy(loadingLogins = false, logins = v) }
+            } catch (e: CancellationException) {
+                local.update { it.copy(loadingLogins = false) }
+                throw e
+            } catch (t: Throwable) {
+                local.update { it.copy(loadingLogins = false, loginError = friendly(t).title) }
+            }
+        }
+    }
+
+    /**
+     * Pin Control to [login], or Automatic for null. Only on a tap. The hub
+     * restarts Control under a pinned login (the same conversation on its own
+     * host); Automatic moves nothing.
+     */
+    fun chooseLogin(login: PinnedLogin?): Job? {
+        if (!state.value.canChooseLogin || local.value.choosingLogin) return null
+        local.update { it.copy(choosingLogin = true, loginError = null) }
+        return scope.launch {
+            try {
+                val v = actions.chooseLogin(login)
+                local.update { it.copy(choosingLogin = false, logins = v) }
+            } catch (e: CancellationException) {
+                local.update { it.copy(choosingLogin = false) }
+                throw e
+            } catch (t: Throwable) {
+                val words = if (mayHaveRun(t)) "Control may still be moving; this screen updates when it is back." else friendly(t).title
+                local.update { it.copy(choosingLogin = false, loginError = words) }
             }
             readStatus()
         }
@@ -569,6 +637,101 @@ fun ControlRestartAction(state: ControlUiState, onRestart: () -> Unit) {
             onDismiss = { asking = false },
             primary = SheetAction("Restart", onClick = { asking = false; onRestart() }),
         ) {}
+    }
+}
+
+const val CONTROL_LOGIN_TAG = "control.login"
+const val CONTROL_LOGIN_AUTO_TAG = "control.login.auto"
+const val CONTROL_LOGIN_CHOICE_TAG = "control.login.choice."
+
+/**
+ * Login in Control's header (Martin, 2026-12-12: "choose by hand where the
+ * fleet operator signs in, or which account"): Automatic, or a host and
+ * login Control is pinned to. The sheet lists Automatic, the logins it can
+ * take with each account's headroom, and the ones it cannot, with why.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ControlLoginAction(
+    state: ControlUiState,
+    onOpen: () -> Unit,
+    onChoose: (PinnedLogin?) -> Unit,
+) {
+    if (!state.canChooseLogin && !state.choosingLogin) return
+    var open by remember { mutableStateOf(false) }
+    val chip = state.pinned?.let { loginLabel(it.hostAlias, it.profile) } ?: "Automatic"
+    TextButton(
+        onClick = { open = true; onOpen() },
+        enabled = state.canChooseLogin,
+        modifier = Modifier.testTag(CONTROL_LOGIN_TAG),
+    ) { Text(if (state.choosingLogin) "Switching…" else "Login: $chip", maxLines = 1) }
+    if (open) {
+        BottomSheet(
+            title = "Control's login",
+            meta = "Which host and account Control signs in with. A login you choose restarts Control there and is kept, also at its limit.",
+            onDismiss = { open = false },
+            scrollable = true,
+        ) {
+            val pick: (PinnedLogin?) -> Unit = { open = false; onChoose(it) }
+            LoginRow(
+                label = "Automatic",
+                hint = "fleet chooses",
+                selected = state.pinned == null,
+                enabled = !state.choosingLogin,
+                tag = CONTROL_LOGIN_AUTO_TAG,
+                onClick = { if (state.pinned != null) pick(null) else open = false },
+            )
+            val v = state.logins
+            when {
+                state.loadingLogins -> Text("Loading logins…", modifier = Modifier.padding(12.dp))
+                v != null -> {
+                    v.choices.forEachIndexed { i, c ->
+                        val mine = state.pinned?.let { it.hostAlias == c.hostAlias && it.profile == c.profile } == true
+                        LoginRow(
+                            label = loginLabel(c.hostAlias, c.profile) + (c.email?.let { " ($it)" } ?: ""),
+                            hint = c.usedPct?.let { "${(100 - it).toInt().coerceIn(0, 100)}% left" } ?: "",
+                            selected = mine,
+                            enabled = !state.choosingLogin,
+                            tag = CONTROL_LOGIN_CHOICE_TAG + i,
+                            onClick = { if (mine) open = false else pick(PinnedLogin(c.hostAlias, c.profile)) },
+                        )
+                    }
+                    v.unavailable.forEach { u ->
+                        LoginRow(
+                            label = if (u.host) u.hostAlias else loginLabel(u.hostAlias, u.profile),
+                            hint = u.why,
+                            selected = false,
+                            enabled = false,
+                            tag = null,
+                            onClick = {},
+                        )
+                    }
+                }
+            }
+            state.loginError?.let { Text(it, color = Fleet.colors.danger, modifier = Modifier.padding(12.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun LoginRow(label: String, hint: String, selected: Boolean, enabled: Boolean, tag: String?, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
+            .let { if (tag != null) it.testTag(tag) else it }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            (if (selected) "✓ " else "") + label,
+            modifier = Modifier.weight(1f),
+            color = if (enabled || selected) Fleet.colors.fg else Fleet.colors.fgMuted,
+        )
+        if (hint.isNotEmpty()) Text(hint, color = Fleet.colors.fgMuted, maxLines = 2)
     }
 }
 

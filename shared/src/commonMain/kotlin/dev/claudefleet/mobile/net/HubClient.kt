@@ -27,6 +27,7 @@ import dev.claudefleet.mobile.model.AgentInstall
 import dev.claudefleet.mobile.model.ConfirmRequest
 import dev.claudefleet.mobile.model.ControlHandoff
 import dev.claudefleet.mobile.model.JournalFollow
+import dev.claudefleet.mobile.model.OperatorLoginView
 import dev.claudefleet.mobile.model.OperatorStatus
 import dev.claudefleet.mobile.model.ChangedFile
 import dev.claudefleet.mobile.model.Conversation
@@ -1432,6 +1433,21 @@ class HubClient(
     /** Whether Control can take a message, without waking it (`operator_status`, readonly). */
     suspend fun operatorStatus(): OperatorStatus =
         call("operator_status") { json.decodeFromJsonElement(OperatorStatus.serializer(), it) }
+
+    /**
+     * Control's login chosen by hand (`operator_login`, Martin 2026-12-12):
+     * `list`, `set` ([hostAlias] + [profile], empty = the host's own; the hub
+     * restarts Control there, so it rides [LIFECYCLE_TOOLS]) or `auto`.
+     */
+    suspend fun operatorLogin(action: String, hostAlias: String? = null, profile: String? = null): OperatorLoginView =
+        call(
+            "operator_login",
+            buildJsonObject {
+                put("action", action)
+                hostAlias?.let { put("host_alias", it) }
+                if (action == "set") put("profile", profile.orEmpty())
+            },
+        ) { json.decodeFromJsonElement(OperatorLoginView.serializer(), it) }
 
     /** The calls waiting on a person's yes, oldest first (`mcp_confirms`, redesign 9.2). */
     suspend fun mcpConfirms(): List<ConfirmRequest> =
@@ -3182,6 +3198,8 @@ class HubClient(
         )
         val LIFECYCLE_TOOLS = setOf(
             "ensure_operator",
+            // Choosing Control's login restarts or moves it (`Deadline::Lifecycle`).
+            "operator_login",
             // Sign in again (reviews w02-8 / w12-6): each login action runs
             // tmux on the host over SSH, `Deadline::Lifecycle` on the hub.
             "add_account",
