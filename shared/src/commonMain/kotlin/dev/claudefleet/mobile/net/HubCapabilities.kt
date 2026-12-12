@@ -59,6 +59,9 @@ data class HubCapabilities(
     /** Control's state without waking it (`operator_status`, readonly). */
     val operatorStatus: Boolean get() = OPERATOR_STATUS in tools
 
+    /** Control's login chosen by hand (`operator_login`); the hub lists it to the owner's device. */
+    val operatorLogin: Boolean get() = OPERATOR_LOGIN in tools
+
     /**
      * Control's confirms on this device (redesign 9.2): listed and answered.
      * `Access::PersonDevice` on the hub, so only a person's own device sees them.
@@ -441,6 +444,7 @@ data class HubCapabilities(
         const val REVIEW_NOTES = "review_notes"
         const val ENSURE_OPERATOR = "ensure_operator"
         const val OPERATOR_STATUS = "operator_status"
+        const val OPERATOR_LOGIN = "operator_login"
         const val MCP_CONFIRMS = "mcp_confirms"
         const val ANSWER_MCP_CONFIRM = "answer_mcp_confirm"
         const val CONTROL_HANDOFFS = "control_handoffs"

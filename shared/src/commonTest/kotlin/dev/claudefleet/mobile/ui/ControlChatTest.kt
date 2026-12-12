@@ -9,7 +9,10 @@ import dev.claudefleet.mobile.model.ControlHandoff
 import dev.claudefleet.mobile.model.HandoffItem
 import dev.claudefleet.mobile.model.FieldProblem
 import dev.claudefleet.mobile.model.FormView
+import dev.claudefleet.mobile.model.LoginChoice
+import dev.claudefleet.mobile.model.OperatorLoginView
 import dev.claudefleet.mobile.model.OperatorStatus
+import dev.claudefleet.mobile.model.PinnedLogin
 import dev.claudefleet.mobile.model.ProjectRow
 import dev.claudefleet.mobile.model.ReplyField
 import dev.claudefleet.mobile.model.ReplyForm
@@ -88,6 +91,14 @@ private class FakeControl(var status: OperatorStatus) : ControlActions, AgentAct
     override suspend fun restart(sessionId: Long) {
         restarts += sessionId
         restartFails?.let { throw it }
+    }
+    val chosen = mutableListOf<PinnedLogin?>()
+    var view = OperatorLoginView(choices = listOf(LoginChoice("mac", "work", usedPct = 20.0)))
+    override suspend fun logins(): OperatorLoginView = view
+    override suspend fun chooseLogin(login: PinnedLogin?): OperatorLoginView {
+        chosen += login
+        status = status.copy(pinned = login)
+        return view.copy(pinned = login)
     }
 }
 
@@ -176,6 +187,34 @@ class ControlChatTest {
         assertEquals(listOf(5L), fake.restarts)
         assertTrue(vm.state.value.error != null)
         assertFalse(vm.state.value.restarting)
+        vm.detach()
+    }
+
+    /** Martin, 2026-12-12: Control's login chosen by hand, offered only where the hub lists the tool. */
+    @Test
+    fun a_login_is_chosen_only_where_the_hub_offers_it_and_automatic_clears_it() = runTest {
+        val old = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        val without = ControlViewModel(ControlFleet(CONTROL_TOOLS), old, old, backgroundScope, canWrite = true, pollMs = 100)
+        without.attach(); runCurrent()
+        assertFalse(without.state.value.canChooseLogin)
+        assertNull(without.chooseLogin(PinnedLogin("mac", "work")))
+        without.detach()
+
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+        assertTrue(vm.state.value.canChooseLogin)
+        assertNull(vm.state.value.pinned)
+        vm.loadLogins()?.join(); runCurrent()
+        assertEquals("mac", vm.state.value.logins?.choices?.single()?.hostAlias)
+
+        vm.chooseLogin(PinnedLogin("mac", "work"))?.join(); runCurrent()
+        assertEquals(listOf<PinnedLogin?>(PinnedLogin("mac", "work")), fake.chosen)
+        assertEquals(PinnedLogin("mac", "work"), vm.state.value.pinned)
+        assertFalse(vm.state.value.choosingLogin)
+
+        vm.chooseLogin(null)?.join(); runCurrent()
+        assertNull(vm.state.value.pinned)
         vm.detach()
     }
 

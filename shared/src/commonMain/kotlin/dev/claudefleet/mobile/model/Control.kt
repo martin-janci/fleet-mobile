@@ -17,7 +17,49 @@ data class OperatorStatus(
     val host: String? = null,
     /** Under `host_down`: where `ensure_operator` would start Control instead; null when no host qualifies. */
     val fallback: String? = null,
+    /** The host and login a person chose for Control (`operator_login`); null = Automatic, and from an older hub. */
+    val pinned: PinnedLogin? = null,
 )
+
+/** A host and a login on it; [profile] null = the host's own login. */
+@Serializable
+data class PinnedLogin(
+    @SerialName("host_alias") val hostAlias: String,
+    val profile: String? = null,
+)
+
+/** A login Control can be moved to, best first (`operator_login { list }`'s `choices`). */
+@Serializable
+data class LoginChoice(
+    @SerialName("host_alias") val hostAlias: String,
+    val profile: String? = null,
+    @SerialName("account_uuid") val accountUuid: String = "",
+    val email: String? = null,
+    @SerialName("used_pct") val usedPct: Double? = null,
+)
+
+/** A login Control cannot take now, and why (`unavailable`); [host] true for the whole host. */
+@Serializable
+data class LoginUnavailable(
+    @SerialName("host_alias") val hostAlias: String,
+    val profile: String? = null,
+    val host: Boolean = false,
+    val why: String = "",
+)
+
+/**
+ * Control's login chosen by hand (Martin, 2026-12-12), as `operator_login`
+ * answers it: the choice (null = Automatic) and the logins it could take.
+ */
+@Serializable
+data class OperatorLoginView(
+    val pinned: PinnedLogin? = null,
+    val choices: List<LoginChoice> = emptyList(),
+    val unavailable: List<LoginUnavailable> = emptyList(),
+)
+
+/** "mac · work" or "mac · own login". */
+fun loginLabel(host: String, profile: String?): String = "$host · ${profile ?: "own login"}"
 
 /**
  * A call the hub holds for a person's yes (redesign 9.2): Control, or another

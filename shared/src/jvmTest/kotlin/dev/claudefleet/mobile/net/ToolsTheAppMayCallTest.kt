@@ -92,6 +92,10 @@ class ToolsTheAppMayCallTest {
         // waits on a person's yes for (`mcp_confirms` readonly and
         // `answer_mcp_confirm` write, both `Access::PersonDevice`).
         "operator_status",
+        // Control's login chosen by hand (Martin, 2026-12-12): list, set,
+        // auto. `Access::Client`; the tool itself lets only the owner's
+        // device choose, and the app offers it only when listed.
+        "operator_login",
         "mcp_confirms",
         "answer_mcp_confirm",
         // The built-in agents' actions waiting for a person (claude-fleet
