@@ -273,6 +273,7 @@ import dev.claudefleet.mobile.ui.pausedRows
 import dev.claudefleet.mobile.ui.runningRows
 import dev.claudefleet.mobile.ui.answersHere
 import dev.claudefleet.mobile.ui.autofixLogin
+import dev.claudefleet.mobile.ui.autofixSession
 import dev.claudefleet.mobile.ui.doneTodayRows
 import dev.claudefleet.mobile.model.localMidnight
 import dev.claudefleet.mobile.data.NetworkSignal
@@ -2742,6 +2743,11 @@ private fun FleetRoute(
                         onLater = { autofix.later(it) },
                         onDismissError = autofix::dismissError,
                         loginFor = { f -> autofixLogin(f, repository.sessions.value, repository.hosts.value) },
+                        sessionFor = { f -> autofixSession(f, repository.sessions.value) },
+                        onOpenSession = { id ->
+                            autofix.close()
+                            nav.open(id)
+                        },
                     ),
                 )
             }

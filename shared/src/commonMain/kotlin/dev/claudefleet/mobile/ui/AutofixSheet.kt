@@ -54,6 +54,9 @@ data class AutofixHandlers(
      * it is listed, else the host's login; null when none (review w87-2).
      */
     val loginFor: (AutofixFinding) -> dev.claudefleet.mobile.model.LoginTarget? = { null },
+    /** The listed session a finding is about, for Open session (review r17-12); null when none. */
+    val sessionFor: (AutofixFinding) -> Long? = { null },
+    val onOpenSession: (Long) -> Unit = {},
 )
 
 /**
@@ -86,12 +89,20 @@ fun AutofixSheet(state: AutofixUiState, nowSeconds: Long, handlers: AutofixHandl
                 Text(noOpenProblemsLine(state), color = o.fgMuted, fontSize = 14.sp)
             }
             state.problems.forEachIndexed { i, f ->
-                FindingRow(f, nowSeconds, state, onFix = { confirm = f }, onLater = { handlers.onLater(f) }, login = handlers.loginFor(f))
+                FindingRow(
+                    f, nowSeconds, state, onFix = { confirm = f }, onLater = { handlers.onLater(f) }, login = handlers.loginFor(f),
+                    onOpenSession = handlers.sessionFor(f)?.let { id -> { handlers.onOpenSession(id) } },
+                )
                 if (i < state.problems.lastIndex) HorizontalDivider(color = o.border)
             }
             if (state.hidden.isNotEmpty()) {
                 Fold("Hidden until later", state.hidden.size) {
-                    for (f in state.hidden) FindingRow(f, nowSeconds, state, onFix = { confirm = f }, onLater = {}, login = handlers.loginFor(f))
+                    for (f in state.hidden) {
+                        FindingRow(
+                            f, nowSeconds, state, onFix = { confirm = f }, onLater = {}, login = handlers.loginFor(f),
+                            onOpenSession = handlers.sessionFor(f)?.let { id -> { handlers.onOpenSession(id) } },
+                        )
+                    }
                 }
             }
             if (state.fixed.isNotEmpty()) {
@@ -147,6 +158,7 @@ private fun FindingRow(
     onFix: () -> Unit,
     onLater: () -> Unit,
     login: dev.claudefleet.mobile.model.LoginTarget? = null,
+    onOpenSession: (() -> Unit)? = null,
 ) {
     val o = Fleet.colors
     var details by rememberSaveable(f.id) { mutableStateOf(false) }
@@ -162,14 +174,14 @@ private fun FindingRow(
             fontSize = 13.sp,
         )
         f.explanation?.takeIf { it.isNotBlank() }?.let { Text(it, color = o.fg2, fontSize = 14.sp) }
-        findingStateWords(f)?.let {
-            Text(it, color = if (f.failed) o.usageWarn else o.fgMuted, fontSize = 13.sp)
+        findingStateWords(f, nowSeconds)?.let {
+            Text(it, color = if (findingStateWarns(f)) o.usageWarn else o.fgMuted, fontSize = 13.sp)
         }
         autoWords(f, nowSeconds, canApply = state.canApply)?.let { Text(it, color = o.fgMuted, fontSize = 13.sp) }
         if (details) {
             if (f.evidence.isNotEmpty()) {
                 Label("What fleet saw")
-                for (e in f.evidence) Text("• $e", color = o.fg2, fontSize = 13.sp)
+                for (e in f.evidence) Text("• ${evidenceWords(e)}", color = o.fg2, fontSize = 13.sp)
             }
             f.fix?.let { fix ->
                 Label("What the fix does" + if (fix.reversible) "" else " (cannot be undone)")
@@ -193,6 +205,9 @@ private fun FindingRow(
                 TextButton(onClick = onFix, enabled = enabled && !fixRunning(f, nowSeconds)) {
                     Text(if (state.busy == "${f.id}:apply") "Fixing…" else fixLabel(f), color = o.accent)
                 }
+            }
+            if (onOpenSession != null) {
+                TextButton(onClick = onOpenSession) { Text("Open session", color = o.accent) }
             }
             if (state.canApply && !f.dismissed) {
                 TextButton(onClick = onLater, enabled = enabled) { Text("Later", color = o.accent) }
