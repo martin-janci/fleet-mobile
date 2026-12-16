@@ -19,11 +19,34 @@ class FriendlyTest {
     }
 
     @Test
-    fun no_transcript_is_not_an_error() {
-        val f = friendly(HubError.Tool("E_NO_TRANSCRIPT", "no transcript for claude session 0b63c561-66fd on htz"))
+    fun no_transcript_is_not_an_error_to_a_conversation_read() {
+        val f = friendlySession(HubError.Tool("E_NO_TRANSCRIPT", "no transcript for claude session 0b63c561-66fd on htz"))
         assertFalse(f.isError)
         assertEquals("Nothing has been said yet", f.title)
         assertFalse("0b63c561" in f.body, "the UUID never reaches the summary line")
+    }
+
+    /** Review w18-6: a Move whose source transcript is missing failed, and says so in the hub's words. */
+    @Test
+    fun no_transcript_is_an_error_everywhere_else() {
+        val f = friendly(HubError.Tool("E_NO_TRANSCRIPT", "no transcript to move for claude session 0b63 on htz"))
+        assertTrue(f.isError)
+        assertEquals("That didn't work", f.title)
+        assertEquals("no transcript to move for claude session 0b63 on htz", f.body)
+    }
+
+    /** Review w18-5: a failure the phone has no row for is not "refused"; a refusal still is. */
+    @Test
+    fun only_a_refusal_is_titled_refused() {
+        for (code in listOf("E_SHELL", "E_REPO", "E_GIT", "E_GIT_SETUP", "E_UPLOAD", "E_IO", "E_HOST_WRITE", "E_WORKTREE_REMOVE", "E_NO_WORKTREE")) {
+            val f = friendly(HubError.Tool(code, "worktree remove failed: busy"))
+            assertEquals("That didn't work", f.title, code)
+            assertEquals("worktree remove failed: busy", f.body, code)
+            assertTrue(f.isError, code)
+        }
+        for (code in listOf("E_INVALID", "E_VALIDATE", "E_INVALID_STATE", "E_CONFLICT", "E_EXISTS", "E_LOCAL_ONLY", "E_SELF_TARGET", "E_ACCOUNT_FORBIDDEN")) {
+            assertEquals("The hub refused that", friendly(HubError.Tool(code, "no")).title, code)
+        }
     }
 
     @Test

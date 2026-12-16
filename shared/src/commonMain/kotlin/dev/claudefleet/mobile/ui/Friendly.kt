@@ -90,7 +90,6 @@ private fun friendlyWords(t: Throwable): Friendly {
     val raw = explain(t)
     return when (t) {
         is HubError.Tool -> when (t.code) {
-            NO_TRANSCRIPT -> Friendly("Nothing has been said yet", "Send a prompt to start.", isError = false, details = raw)
             // Not only sessions: routines, hosts, tasks, people, trackers and
             // runs are E_NOTFOUND too, so the generic words name none of
             // them; the session screen says "gone" itself ([friendlySession],
@@ -123,7 +122,12 @@ private fun friendlyWords(t: Throwable): Friendly {
             // refused anything: a plain sentence, the text under Details
             // (review w15-3, the desktop's `PLAIN`).
             in PLAIN -> PLAIN.getValue(t.code).let { (title, body) -> Friendly(title, body, isError = true, details = raw) }
-            else -> Friendly("The hub refused that", t.message, isError = true, details = raw)
+            // "Refused" only where the hub said no. Any other code is something
+            // that failed (a shell, git, an upload, a file), and its own
+            // sentence says what; a verdict in front sent people looking for
+            // a permission (review w18-5).
+            in REFUSALS -> Friendly("The hub refused that", t.message, isError = true, details = raw)
+            else -> Friendly("That didn't work", t.message, isError = true, details = raw)
         }
         // Every branch carries `details`, and these four used to carry none —
         // so the four failures a person can do least about were the four with
@@ -193,15 +197,34 @@ private val PLAIN: Map<String, Pair<String, String>> = mapOf(
 )
 
 /**
- * [friendly] for the session screen, where a missing thing is the session:
- * `E_NOTFOUND` reads "This session is gone" here and nowhere else (review w15-2).
+ * The codes with which the hub says no to a call it understood: a rule, a
+ * state or a limit stands against it. A code not here is a failure.
  */
-fun friendlySession(t: Throwable): Friendly =
-    if (t is HubError.Tool && t.code == "E_NOTFOUND") {
+private val REFUSALS = setOf(
+    "E_INVALID", "E_VALIDATE", "E_INVALID_STATE", "E_CONFLICT", "E_EXISTS", "E_LOCAL_ONLY", "E_SELF_TARGET",
+    "E_ACCOUNT_FORBIDDEN", "E_UNAUTHORIZED", "E_AMBIGUOUS", "E_LIMIT", "E_BUSY", "E_CI_FAILING", "E_TASK_TERMINAL",
+    "E_WORKTREE_BUSY", "E_BRANCH_CHECKED_OUT", "E_WORKSPACE_LOCKED", "E_REPAIR_REQUIRED", "E_DIRTY", "E_NOT_ALIVE",
+    "E_NOT_RUNNING", "E_PARTICIPANT_UNKNOWN", "E_PARTICIPANT_RETIRED", "E_SAFE_KILL_IN_PROGRESS", "E_UNSUPPORTED",
+    "E_PANE_UNPROVEN", "E_NOT_A_SESSION", "E_MOVE_DIRTY", "E_MOVE_UNPUSHED", "E_MOVE_TOO_LARGE", "E_MOVE_MIDOP",
+    "E_MOVE_TARGET_DIRTY", "E_SYNC_PLAN_STALE",
+)
+
+/**
+ * [friendly] for the session screen, where a missing thing is the session:
+ * `E_NOTFOUND` reads "This session is gone" here and nowhere else (review
+ * w15-2). `E_NO_TRANSCRIPT` likewise: to a conversation read it means nothing
+ * has been said yet; anywhere else (a Move whose source transcript is
+ * missing) it is the failure the hub's sentence says (review w18-6).
+ */
+fun friendlySession(t: Throwable): Friendly = when {
+    t is HubError.Tool && t.code == "E_NOTFOUND" ->
         friendly(t).copy(title = "This session is gone", body = "It was killed or the fleet no longer lists it.")
-    } else {
-        friendly(t)
-    }
+    t is HubError.Tool && t.code == NO_TRANSCRIPT ->
+        Friendly("Nothing has been said yet", "Send a prompt to start.", isError = false, details = explain(t)).also {
+            FleetLog.ring.add(LogLevel.Info, "ui", "${it.title}: ${it.details}")
+        }
+    else -> friendly(t)
+}
 
 private fun JsonElement?.field(name: String): JsonPrimitive? = ((this as? JsonObject)?.get(name) as? JsonPrimitive)
 
