@@ -3,6 +3,7 @@ package dev.claudefleet.mobile.data
 import dev.claudefleet.mobile.model.AccountBlocks
 import dev.claudefleet.mobile.model.AccountUsageSnapshot
 import dev.claudefleet.mobile.model.HostRow
+import dev.claudefleet.mobile.model.LoadLimits
 import dev.claudefleet.mobile.model.MyAccess
 import dev.claudefleet.mobile.model.OrgDirectory
 import dev.claudefleet.mobile.model.ProjectRow
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+
+private val DEFAULT_LOAD_LIMITS: StateFlow<LoadLimits> = MutableStateFlow(LoadLimits())
 
 /**
  * The fleet's live picture, as a screen sees it.
@@ -35,6 +38,13 @@ import kotlinx.coroutines.flow.emptyFlow
 interface FleetState {
     val sessions: StateFlow<List<SessionRow>>
     val hosts: StateFlow<List<HostRow>>
+
+    /**
+     * The fleet's `health.*` limits a host's load is judged against
+     * ([dev.claudefleet.mobile.model.hostLoad]); the hub's defaults until its
+     * settings are read, and for a hub or a device without `get_settings`.
+     */
+    val loadLimits: StateFlow<LoadLimits> get() = DEFAULT_LOAD_LIMITS
     val projects: StateFlow<List<ProjectRow>>
     val status: StateFlow<ConnectionStatus>
 

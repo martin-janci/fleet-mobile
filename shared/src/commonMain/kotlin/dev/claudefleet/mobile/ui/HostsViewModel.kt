@@ -5,6 +5,7 @@ import dev.claudefleet.mobile.data.HostActions
 import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.model.HostLoad
 import dev.claudefleet.mobile.model.HostRow
+import dev.claudefleet.mobile.model.LoadLimits
 import dev.claudefleet.mobile.model.hostLoad
 import dev.claudefleet.mobile.model.dayLabel
 import dev.claudefleet.mobile.model.isSetupToken
@@ -49,10 +50,12 @@ data class HostLine(
      * clock the screen holds. Null in a line built by hand.
      */
     val row: HostRow? = null,
+    /** The fleet's `health.*` limits [row] is judged against ([FleetState.loadLimits]). */
+    val limits: LoadLimits = LoadLimits(),
 )
 
 /** [line]'s CPU, memory and disk now; null when the line carries no row. */
-internal fun loadOf(line: HostLine, nowSeconds: Long): HostLoad? = line.row?.let { hostLoad(it, nowSeconds) }
+internal fun loadOf(line: HostLine, nowSeconds: Long): HostLoad? = line.row?.let { hostLoad(it, nowSeconds, line.limits) }
 
 data class HostsUiState(
     val hosts: List<HostLine> = emptyList(),
@@ -104,12 +107,12 @@ class HostsViewModel(
     private val local = MutableStateFlow(Local())
 
     val state: StateFlow<HostsUiState> =
-        combine(fleet.hosts, fleet.sessions, fleet.status, local) { hosts, sessions, status, l ->
-            assemble(hosts, sessions, status, l)
+        combine(fleet.hosts, fleet.sessions, fleet.status, local, fleet.loadLimits) { hosts, sessions, status, l, limits ->
+            assemble(hosts, sessions, status, l, limits)
         }.stateIn(
             scope,
             SharingStarted.Eagerly,
-            assemble(fleet.hosts.value, fleet.sessions.value, fleet.status.value, local.value),
+            assemble(fleet.hosts.value, fleet.sessions.value, fleet.status.value, local.value, fleet.loadLimits.value),
         )
 
 
@@ -171,6 +174,7 @@ class HostsViewModel(
         sessions: List<SessionRow>,
         status: ConnectionStatus,
         l: Local,
+        limits: LoadLimits,
     ): HostsUiState {
         val counts = sessions.groupingBy { it.hostAlias }.eachCount()
         val words = sessions.groupBy { it.hostAlias }.mapValues { (_, rows) -> rows.map { phoneWord(it) } }
@@ -189,6 +193,7 @@ class HostsViewModel(
                     working = words[host.alias]?.count { it == StatusWord.WORKING } ?: 0,
                     latencyMs = host.latencyMs,
                     row = host,
+                    limits = limits,
                 )
             },
             status = status,

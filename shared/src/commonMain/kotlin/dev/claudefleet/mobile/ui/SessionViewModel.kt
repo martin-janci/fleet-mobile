@@ -39,6 +39,7 @@ import dev.claudefleet.mobile.model.PendingInput
 import dev.claudefleet.mobile.model.QuickReply
 import dev.claudefleet.mobile.model.SessionRow
 import dev.claudefleet.mobile.model.HostRow
+import dev.claudefleet.mobile.model.LoadLimits
 import dev.claudefleet.mobile.model.hostLoad
 import dev.claudefleet.mobile.model.troubleSentence
 import dev.claudefleet.mobile.model.appending
@@ -839,14 +840,14 @@ class SessionViewModel(
         // into one `Pair` first rather than nesting a second `.stateIn` or
         // hand-rolling a sixth `combine`, so there is still exactly one
         // downstream collector to reason about.
-        combine(fleet.sessions, fleet.status, fleet.hubVersion, local, combine(probe, now, fleet.access, fleet.hosts, ::Ticks)) { rows, status, version, l, t ->
+        combine(fleet.sessions, fleet.status, fleet.hubVersion, local, combine(probe, now, fleet.access, fleet.hosts, fleet.loadLimits, ::Ticks)) { rows, status, version, l, t ->
             val row = rows.firstOrNull { it.id == sessionId }
-            assemble(row, status, version, l, t.probed, t.nowSeconds, t.access).withHostTrouble(row, t.hosts, t.nowSeconds)
+            assemble(row, status, version, l, t.probed, t.nowSeconds, t.access).withHostTrouble(row, t.hosts, t.nowSeconds, t.limits)
         }.stateIn(
             scope,
             SharingStarted.Eagerly,
             assemble(row(), fleet.status.value, fleet.hubVersion.value, local.value, probe.value, now.value, fleet.access.value)
-                .withHostTrouble(row(), fleet.hosts.value, now.value),
+                .withHostTrouble(row(), fleet.hosts.value, now.value, fleet.loadLimits.value),
         )
 
     init {
@@ -3110,11 +3111,11 @@ Pass 3 — risk: anything dangerous, security-sensitive, or destructive?
 Cite file:line for every point. End with an overall verdict: approve / approve-with-fixes / needs-rework."""
 
 /** The inner fold of [SessionViewModel.state]'s flows: `combine` has no six-flow overload. */
-private data class Ticks(val probed: Boolean?, val nowSeconds: Long, val access: MyAccess, val hosts: List<HostRow>)
+private data class Ticks(val probed: Boolean?, val nowSeconds: Long, val access: MyAccess, val hosts: List<HostRow>, val limits: LoadLimits)
 
 /** [this] with its host's trouble, if any: see [SessionUiState.hostTrouble]. */
-internal fun SessionUiState.withHostTrouble(row: SessionRow?, hosts: List<HostRow>, nowSeconds: Long): SessionUiState {
+internal fun SessionUiState.withHostTrouble(row: SessionRow?, hosts: List<HostRow>, nowSeconds: Long, limits: LoadLimits = LoadLimits()): SessionUiState {
     val host = row?.hostAlias?.let { alias -> hosts.firstOrNull { it.alias == alias } }
-    val trouble = host?.let { troubleSentence(hostLoad(it, nowSeconds)) }
+    val trouble = host?.let { troubleSentence(hostLoad(it, nowSeconds, limits)) }
     return if (trouble == hostTrouble) this else copy(hostTrouble = trouble)
 }
