@@ -95,7 +95,8 @@ private class FakeControl(var status: OperatorStatus) : ControlActions, AgentAct
     }
     val chosen = mutableListOf<PinnedLogin?>()
     var view = OperatorLoginView(choices = listOf(LoginChoice("mac", "work", usedPct = 20.0)))
-    override suspend fun logins(): OperatorLoginView = view
+    var loginsFail: Throwable? = null
+    override suspend fun logins(): OperatorLoginView = loginsFail?.let { throw it } ?: view
     /** Thrown by [chooseLogin]: the hub refused the choice, or the restart under it failed. */
     var chooseFails: Throwable? = null
     override suspend fun chooseLogin(login: PinnedLogin?): OperatorLoginView {
@@ -246,6 +247,20 @@ class ControlChatTest {
         vm.detach()
     }
 
+    /** Review w24-2: a choice that started Control on another host is not called a refusal. */
+    @Test
+    fun a_login_choice_that_landed_elsewhere_is_not_called_refused() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        fake.chooseFails = HubError.Tool("E_INVALID_STATE", "Control could not be started on htz: it runs on local now. Choose again once htz answers")
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+        vm.chooseLogin(PinnedLogin("htz", "work"))?.join(); runCurrent()
+        assertEquals("Control started elsewhere", vm.state.value.error?.title)
+        assertTrue("runs on local now" in vm.state.value.error!!.body)
+        assertFalse(controlMovedElsewhere(HubError.Tool("E_INVALID_STATE", "Control cannot run on mac under login work: at its limit")))
+        vm.detach()
+    }
+
     /** Review w03-3: a move that outlasted the call is read again later, not once mid-move. */
     @Test
     fun a_login_choice_that_may_still_run_reads_controls_state_again_later() = runTest {
@@ -303,11 +318,35 @@ class ControlChatTest {
         // Review w03-6: the host the session is on, not Control's home.
         assertEquals("pine", vm.state.value.sessionHost)
 
+        // Review w24-3: no row at all, the hub keeps the pin for Control's next birth.
         val none = FakeControl(OperatorStatus(ready = false, blocked = "absent"))
         val idle = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), none, none, backgroundScope, canWrite = true, pollMs = 100)
         idle.attach(); runCurrent()
-        assertFalse(idle.state.value.canChooseLogin)
-        vm.detach(); idle.detach()
+        assertTrue(idle.state.value.canChooseLogin)
+        // A hub with no MCP for Control has nothing to start under it.
+        val noMcp = FakeControl(OperatorStatus(ready = false, blocked = "no_mcp"))
+        val dark = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), noMcp, noMcp, backgroundScope, canWrite = true, pollMs = 100)
+        dark.attach(); runCurrent()
+        assertFalse(dark.state.value.canChooseLogin)
+        vm.detach(); idle.detach(); dark.detach()
+    }
+
+    /** Review w24-1: not known yet is not "may choose", and a list the hub refuses is the read-only picker. */
+    @Test
+    fun the_login_rows_wait_for_a_list_that_lets_this_device_choose() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+        assertFalse(vm.state.value.mayPickLogin, "no list yet")
+        vm.loadLogins()?.join(); runCurrent()
+        assertTrue(vm.state.value.mayPickLogin)
+
+        fake.loginsFail = HubError.Tool("E_FORBIDDEN", "Control's login is Control's and its owner's")
+        vm.loadLogins()?.join(); runCurrent()
+        assertTrue(vm.state.value.loginReadOnly)
+        assertFalse(vm.state.value.mayPickLogin)
+        assertNull(vm.state.value.loginError, "a note, not an error")
+        vm.detach()
     }
 
     /** Review w03-3: Control moved to another host (from the desktop): its old row is killed and leaves the list. */
@@ -539,6 +578,32 @@ class ControlChatTest {
         assertEquals(listOf("n2"), vm.state.value.confirms.map { it.nonce })
         assertEquals("Already answered or expired", vm.state.value.error?.title)
         assertTrue(vm.state.value.answering.isEmpty())
+    }
+
+    /** Review w39-3: a second answer after a lost first one is not blamed on another device. */
+    @Test
+    fun a_second_answer_after_a_lost_first_one_says_the_first_may_have_counted() = runTest {
+        val base = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5))).apply { recorded = false }
+        var lose = true
+        val fake = object : ControlActions by base {
+            override suspend fun answer(nonce: String, approved: Boolean): Boolean {
+                if (lose) throw dev.claudefleet.mobile.net.HubError.Transport(IllegalStateException("reset"))
+                return base.answer(nonce, approved)
+            }
+        }
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS), fake, base, backgroundScope, canWrite = true)
+        vm.refresh().join(); runCurrent()
+
+        vm.answer("n1", true)?.join(); runCurrent()
+        assertEquals("May have gone through", vm.state.value.error?.title)
+        lose = false
+        vm.answer("n1", false)?.join(); runCurrent()
+        assertEquals("Already answered", vm.state.value.error?.title)
+        assertTrue(vm.state.value.error?.body.orEmpty().contains("first answer from this phone"))
+
+        // n2 was never answered from here: a refusal is still another device's or an expiry.
+        vm.answer("n2", true)?.join(); runCurrent()
+        assertEquals("Already answered or expired", vm.state.value.error?.title)
     }
 
     /** Retry shows that it is reading, and is done when the read is. */

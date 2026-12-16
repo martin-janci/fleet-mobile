@@ -147,6 +147,8 @@ data class ControlUiState(
     val choosingLogin: Boolean = false,
     /** Why the last list read failed, for the picker. A failed choice is [error]: the sheet is closed by then. */
     val loginError: String? = null,
+    /** The hub refused this device the list (`E_FORBIDDEN`): it may not choose Control's login (review w24-1). */
+    val loginsForbidden: Boolean = false,
     /**
      * Control has a session row, ready or not: the hub moves a Control whose
      * host is down or whose session is lost to a chosen login, so the picker
@@ -158,11 +160,21 @@ data class ControlUiState(
     /** The login Control runs under now, from the newest read that said so (review w16-4). */
     val current: OperatorAccount? = null,
 ) {
-    /** The picker may be offered: the hub has the tool, is up, and Control has a session row. */
-    val canChooseLogin: Boolean get() = loginChoosable && available && connected && hasSession && !restarting && !waking
+    /**
+     * The picker may be offered: the hub has the tool, is up, and Control's
+     * state is read. No session row is needed: the hub keeps a pin for
+     * Control's next birth, as the desktop offers it (review w24-3).
+     */
+    val canChooseLogin: Boolean get() = loginChoosable && available && connected && known && blocked != "no_mcp" && !restarting && !waking
 
-    /** This device may only look at the logins (`can_choose` false in the list answer). */
-    val loginReadOnly: Boolean get() = logins?.canChoose == false
+    /** This device may only look at the logins (`can_choose` false in the list answer, or the list refused). */
+    val loginReadOnly: Boolean get() = logins?.canChoose == false || loginsForbidden
+
+    /**
+     * A row of the picker may be tapped: the list answered and lets this
+     * device choose. Not known yet is not "may" (review w24-1).
+     */
+    val mayPickLogin: Boolean get() = logins?.canChoose == true && !loginsForbidden && !choosingLogin
 
     /** "Login: Paused · limit" while Control's login cannot take a turn; null otherwise. */
     val accountNote: String? get() = current?.takeIf { it.stopped }?.let {
@@ -257,9 +269,17 @@ class ControlViewModel(
         val loadingLogins: Boolean = false,
         val choosingLogin: Boolean = false,
         val loginError: String? = null,
+        val loginsForbidden: Boolean = false,
     )
 
     private val local = MutableStateFlow(Local())
+
+    /**
+     * Counts list reads and choices: a list answer that a later read or a
+     * pick overtook is dropped, so an older pin is not put back on the chip
+     * (review w24-1).
+     */
+    private var loginReads = 0L
     private var loop: Job? = null
 
     val state: StateFlow<ControlUiState> =
@@ -306,6 +326,7 @@ class ControlViewModel(
             loadingLogins = l.loadingLogins,
             choosingLogin = l.choosingLogin,
             loginError = l.loginError,
+            loginsForbidden = l.loginsForbidden,
         )
     }
 
@@ -496,16 +517,23 @@ class ControlViewModel(
     fun loadLogins(): Job? {
         if (!state.value.canChooseLogin || local.value.loadingLogins) return null
         local.update { it.copy(loadingLogins = true, loginError = null) }
+        val read = ++loginReads
         return scope.launch {
             try {
                 val v = actions.logins()
-                local.update { it.copy(loadingLogins = false).withLogins(v) }
+                local.update { if (read == loginReads) it.copy(loadingLogins = false, loginsForbidden = false).withLogins(v) else it.copy(loadingLogins = false) }
             } catch (e: CancellationException) {
                 local.update { it.copy(loadingLogins = false) }
                 throw e
             } catch (t: Throwable) {
-                // The hub's reason, not only "The hub refused that" (review w03-2).
-                local.update { it.copy(loadingLogins = false, loginError = friendly(t).line()) }
+                // A device the hub does not let choose is shown the read-only
+                // picker, not an error (review w24-1); any other failure is
+                // the hub's reason, not only "The hub refused that" (review w03-2).
+                if (t is HubError.Tool && t.code == "E_FORBIDDEN") {
+                    local.update { it.copy(loadingLogins = false, loginsForbidden = true) }
+                } else {
+                    local.update { it.copy(loadingLogins = false, loginError = friendly(t).line()) }
+                }
             }
         }
     }
@@ -517,6 +545,8 @@ class ControlViewModel(
      */
     fun chooseLogin(login: PinnedLogin?): Job? {
         if (!state.value.canChooseLogin || local.value.choosingLogin) return null
+        // A list answer still on its way is older than this pick (review w24-1).
+        loginReads++
         local.update { it.copy(choosingLogin = true, loginError = null) }
         return scope.launch {
             try {
@@ -531,6 +561,9 @@ class ControlViewModel(
                 // tab's banner, with the hub's reason (reviews w03-1, w16-3, w19-1).
                 val words = if (mayHaveRun(t)) {
                     Friendly("Control may still be moving", "Wait a moment; this screen updates when it is back. Choose again only if it doesn't.", isError = true, details = explain(t))
+                } else if (controlMovedElsewhere(t)) {
+                    // Not a refusal: the move happened, to another host (review w24-2).
+                    Friendly("Control started elsewhere", (t as HubError.Tool).message, isError = true, details = explain(t))
                 } else {
                     friendly(t)
                 }
@@ -561,6 +594,17 @@ class ControlViewModel(
     private fun Local.withLogins(v: OperatorLoginView): Local =
         copy(logins = v, status = status?.copy(pinned = v.pinned, account = v.current ?: status.account))
 
+    /**
+     * Confirms this phone answered with no answer back ([mayHaveRun]): the
+     * hub may have kept that first answer, so a later "not recorded" is this
+     * phone's own earlier tap, not another device's (review w39-3).
+     */
+    private val mayHaveAnswered = mutableSetOf<String>()
+
+    /** What a confirm answer the hub did not record says, given whether this phone's earlier answer may be the one it kept. */
+    private fun notRecordedFor(nonce: String, approved: Boolean): Friendly =
+        if (mayHaveAnswered.remove(nonce)) firstAnswerMayHaveCounted(approved) else notRecorded(approved)
+
     /** Approve or deny one of Control's calls; only on a tap, never pre-selected. */
     fun answer(nonce: String, approved: Boolean): Job? {
         val s = state.value
@@ -574,7 +618,11 @@ class ControlViewModel(
                 // The hub keeps the FIRST answer. False means the desktop got
                 // there first or the request expired: this tap counted for
                 // nothing, and the person must not believe it did.
-                if (!recorded) local.update { it.copy(error = notRecorded(approved)) }
+                if (!recorded) {
+                    local.update { it.copy(error = notRecordedFor(nonce, approved)) }
+                } else {
+                    mayHaveAnswered.remove(nonce)
+                }
             } catch (e: CancellationException) {
                 local.update { it.copy(answering = it.answering - nonce) }
                 throw e
@@ -584,10 +632,12 @@ class ControlViewModel(
                     // expired. It goes, as a refused answer does, rather than
                     // staying up with buttons that can only fail again.
                     local.update { l ->
-                        l.copy(confirms = l.confirms.filterNot { it.nonce == nonce }, answering = l.answering - nonce, error = notRecorded(approved))
+                        l.copy(confirms = l.confirms.filterNot { it.nonce == nonce }, answering = l.answering - nonce, error = notRecordedFor(nonce, approved))
                     }
                 } else {
-                    local.update { it.copy(answering = it.answering - nonce, error = friendly(t)) }
+                    // An answer is a write: one whose outcome is unknown says so (review w39-3).
+                    if (mayHaveRun(t)) mayHaveAnswered += nonce
+                    local.update { it.copy(answering = it.answering - nonce, error = friendlyWrite(t)) }
                 }
             }
         }
@@ -679,6 +729,14 @@ class ControlViewModel(
 const val CONTROL_VIEW_TAG = "control.view."
 const val CONTROL_WAKE_TAG = "control.wake"
 const val CONFIRM_CARD_TAG = "control.confirm."
+/**
+ * The hub's answer to a login choice whose host stopped being usable on the
+ * way: Control was started, but on another host ("Control could not be
+ * started on X: it runs on Y now"). Not a refusal: something moved (review w24-2).
+ */
+internal fun controlMovedElsewhere(t: Throwable): Boolean =
+    t is HubError.Tool && t.code == "E_INVALID_STATE" && t.message.startsWith("Control could not be started on") && " runs on " in t.message
+
 /** An answer that failed because the hub no longer has the confirm: answered elsewhere, or expired. */
 internal fun confirmGone(t: Throwable): Boolean = t is HubError.Tool && t.code in CONFIRM_GONE_CODES
 
@@ -688,6 +746,13 @@ private val CONFIRM_GONE_CODES = setOf("E_NOTFOUND", "E_CONFLICT", "E_EXPIRED")
 internal fun notRecorded(approved: Boolean): Friendly = Friendly(
     "Already answered or expired",
     "Your ${if (approved) "approval" else "denial"} was not recorded — the request was answered on another device first, or it had expired.",
+    isError = false,
+)
+
+/** A confirm answer not recorded after this phone's own earlier answer was lost on the way back: that one may be the answer the hub kept (review w39-3). */
+internal fun firstAnswerMayHaveCounted(approved: Boolean): Friendly = Friendly(
+    "Already answered",
+    "This ${if (approved) "approval" else "denial"} was not recorded. Your first answer from this phone may already have gone through: the hub keeps the first answer it gets.",
     isError = false,
 )
 
@@ -761,13 +826,17 @@ fun ControlLoginAction(
     if (open) {
         BottomSheet(
             title = "Control's login",
-            meta = "Which host and account Control signs in with. A login you choose restarts Control there and is kept, also at its limit.",
+            meta = if (state.loginReadOnly) {
+                "Which host and account Control signs in with."
+            } else {
+                "Which host and account Control signs in with. A login you choose restarts Control there and is kept, also at its limit."
+            },
             onDismiss = { open = false },
             scrollable = true,
         ) {
             val pick: (PinnedLogin?) -> Unit = { open = false; onChoose(it) }
             val v = state.logins
-            val may = !state.choosingLogin && !state.loginReadOnly
+            val may = state.mayPickLogin
             if (state.loginReadOnly) {
                 Text(
                     "Only the fleet admin's device can change Control's login.",
@@ -791,9 +860,8 @@ fun ControlLoginAction(
                 selected = state.pinned == null,
                 enabled = may,
                 tag = CONTROL_LOGIN_AUTO_TAG,
-                // Until the list is read the pin is the tab's older read, which
-                // another device may have changed: then the tap is sent.
-                onClick = { if (state.pinned != null || v == null) pick(null) else open = false },
+                // Only once the list is read (`may`), whose pin is the newest.
+                onClick = { if (state.pinned != null) pick(null) else open = false },
             )
             when {
                 state.loadingLogins -> Text("Loading logins…", modifier = Modifier.padding(12.dp))
