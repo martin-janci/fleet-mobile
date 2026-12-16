@@ -216,4 +216,25 @@ class FriendlyTest {
             Friendly("The hub answered oddly", "The hub's reply is under Details.", isError = true, details = "HTTP 502").line(),
         )
     }
+
+    /** Review w48-6: an agent connection lost mid-request is not a version skew. */
+    @Test
+    fun an_agent_connection_lost_mid_request_is_not_called_a_version_skew() {
+        val lost = friendly(HubError.Tool("E_AGENT_PROTOCOL", "agent on htz disconnected mid-request", buildJsonObject { put("connection_lost", true) }))
+        assertEquals("The connection to the host's agent dropped", lost.title)
+        assertFalse("Update" in lost.body)
+        assertTrue(lost.details!!.contains("disconnected mid-request"))
+        assertTrue(mayHaveRun(HubError.Tool("E_AGENT_PROTOCOL", "x", buildJsonObject { put("connection_lost", true) })))
+        val skew = friendly(HubError.Tool("E_AGENT_PROTOCOL", "unknown frame"))
+        assertTrue("Update" in skew.body, "a real protocol mismatch keeps its advice")
+    }
+
+    /** Review w46-5: a restart or an approval whose answer was lost says its own next step, not a prompt's. */
+    @Test
+    fun a_write_names_its_own_next_step_when_it_may_have_run() {
+        val lost = HubError.Tool("E_TIMEOUT", "x")
+        assertEquals(MAY_HAVE_RUN_PROMPT, friendlyWrite(lost).body)
+        assertEquals("Wait.", friendlyWrite(lost, body = "Wait.").body)
+        assertEquals("no", friendlyWrite(HubError.Tool("E_INVALID", "no"), body = "Wait.").body, "a refusal keeps the hub's words")
+    }
 }

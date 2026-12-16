@@ -617,8 +617,8 @@ class SessionViewModel(
      */
     private fun friendly(t: Throwable): Friendly = friendlySession(t)
 
-    private fun friendlyWrite(t: Throwable): Friendly =
-        if (mayHaveRun(t)) dev.claudefleet.mobile.ui.friendlyWrite(t) else friendlySession(t)
+    private fun friendlyWrite(t: Throwable, body: String = MAY_HAVE_RUN_PROMPT): Friendly =
+        if (mayHaveRun(t)) dev.claudefleet.mobile.ui.friendlyWrite(t, body) else friendlySession(t)
 
     /**
      * The screen state this class owns, as opposed to what the fleet owns.
@@ -1595,24 +1595,36 @@ class SessionViewModel(
     fun sendLine(text: String, onAccepted: () -> Unit): Job = scope.launch {
         val current = local.value
         if (!canWriteNow(current) || row() == null || blockedNow()) return@launch
-        if (deliverCommand(text) == null) onAccepted()
+        // The moment the hub took it, before the follow-up read: a field that
+        // kept the line through that read invited a second Send (review w46-2).
+        deliverCommand(text, onAccepted)
     }
 
     /**
      * The last command or chip whose answer was lost: its words, its
-     * `client_msg_id`, and when. The same words again within the hub's replay
-     * window go out under that id, so a repeat tap after a lost answer is
-     * replayed rather than typed twice (review w38-4), as [queueDraft] and
-     * Send later already do.
+     * `client_msg_id`, when, and the row's `turn_seq` then. The same words
+     * again within the hub's replay window go out under that id, so a repeat
+     * tap after a lost answer is replayed rather than typed twice (review
+     * w38-4), as [queueDraft] and Send later already do — but only while the
+     * session has not started a turn since: one that did means the lost send
+     * landed, and the same words now are a new prompt (review w46-3).
      */
-    private var commandUnknown: Triple<String, String, Long>? = null
+    private data class CommandUnknown(val text: String, val id: String, val at: Long, val turnSeq: Long?)
+
+    private var commandUnknown: CommandUnknown? = null
 
     /** [deliver] for a command, a chip or a full-screen line; null when the hub took it, else the failure. */
-    private suspend fun deliverCommand(text: String): Throwable? {
+    private suspend fun deliverCommand(text: String, onAccepted: () -> Unit = {}): Throwable? {
         val now = clock()
-        val id = commandUnknown?.takeIf { it.first == text && now - it.third <= SEND_LATER_RETRY_SECS }?.second ?: newPromptSendId(now)
-        val failed = deliver(text, clearDraft = false, clientMsgId = id)
-        commandUnknown = if (failed != null && mayHaveRun(failed)) Triple(text, id, commandUnknown?.takeIf { it.second == id }?.third ?: now) else null
+        val seq = row()?.turnSeq
+        val id = commandUnknown?.takeIf { it.text == text && now - it.at <= SEND_LATER_RETRY_SECS && it.turnSeq == seq }?.id ?: newPromptSendId(now)
+        val failed = deliver(text, clearDraft = false, clientMsgId = id, onAccepted = {
+            commandUnknown = null
+            onAccepted()
+        })
+        if (failed != null) {
+            commandUnknown = if (mayHaveRun(failed)) CommandUnknown(text, id, commandUnknown?.takeIf { it.id == id }?.at ?: now, seq) else null
+        }
         return failed
     }
 
@@ -1695,6 +1707,7 @@ class SessionViewModel(
         clearDraft: Boolean,
         keep: Boolean = keepNotSent && clearDraft,
         clientMsgId: String = newPromptSendId(clock()),
+        onAccepted: () -> Unit = {},
     ): Throwable? {
         // Out of the box at once and shown as pending: the box is free and the
         // prompt is visibly on its way, rather than both frozen until the hub
@@ -1728,6 +1741,7 @@ class SessionViewModel(
             val spent = offered?.takeIf { row()?.offeredSuggestion("") == it }
             // What was sent lands in the current conversation: show that one.
             local.update { it.copy(sending = false, pending = null, viewing = null, earlier = null, spentSuggestion = spent ?: it.spentSuggestion) }
+            onAccepted()
             requestRead(first = false)
             return null
         } catch (e: CancellationException) {
@@ -2208,7 +2222,8 @@ class SessionViewModel(
     /** Switch account, second tap: restart the session under the proposed login, resuming its conversation. */
     fun confirmSwitch(accountName: (String) -> String? = { null }): Job {
         val target = local.value.switchTarget
-        return runManagedThen({ target != null && canRestartNow() && fleet.capabilities.value.switchAccount }, write = true) {
+        val restarted = target?.let { mayHaveRestarted(loginLabel(it, accountName)) } ?: MAY_HAVE_RUN_PROMPT
+        return runManagedThen({ target != null && canRestartNow() && fleet.capabilities.value.switchAccount }, write = true, mayHaveRunBody = restarted) {
             val t = target ?: return@runManagedThen null
             try {
                 actions.restartUnder(sessionId, t.profile ?: "")
@@ -2606,7 +2621,7 @@ class SessionViewModel(
      * A read clears only its own `readError` (review w34-1), and a reconnect
      * an action failure that never left the phone (review w98-6).
      */
-    private fun runManagedThen(guard: () -> Boolean, write: Boolean = false, call: suspend () -> Friendly?): Job = scope.launch {
+    private fun runManagedThen(guard: () -> Boolean, write: Boolean = false, mayHaveRunBody: String = MAY_HAVE_RUN_PROMPT, call: suspend () -> Friendly?): Job = scope.launch {
         val l = local.value
         if (!guard()) return@launch
         if (!connected() || !idle(l.sending, l.answering, l.busy)) {
@@ -2625,7 +2640,7 @@ class SessionViewModel(
             throw e
         } catch (t: Throwable) {
             // A [write] whose outcome is unknown says so, rather than that it failed (review w39-2).
-            local.update { it.copy(error = if (write) friendlyWrite(t) else friendly(t)) }
+            local.update { it.copy(error = if (write) friendlyWrite(t, mayHaveRunBody) else friendly(t)) }
         } finally {
             local.update { it.copy(busy = false) }
         }

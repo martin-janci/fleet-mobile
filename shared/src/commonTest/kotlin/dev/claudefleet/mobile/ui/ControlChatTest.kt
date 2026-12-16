@@ -261,6 +261,21 @@ class ControlChatTest {
         vm.detach()
     }
 
+    /** Review w48-3: a strict start refused as E_HOST_OFFLINE says Control was not moved, in the hub's words. */
+    @Test
+    fun a_refused_strict_login_choice_says_control_was_not_moved() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        fake.chooseFails = HubError.Tool("E_HOST_OFFLINE", "Control cannot be started on htz now: the host must be reachable, in no org, with claude installed. Nothing was changed")
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+        vm.chooseLogin(PinnedLogin("htz", "work"))?.join(); runCurrent()
+        assertEquals("Control was not moved", vm.state.value.error?.title)
+        assertTrue("Nothing was changed" in vm.state.value.error!!.body)
+        assertEquals("Control was moved meanwhile", loginChoiceRefused(HubError.Tool("E_CONFLICT", "Control was moved to mac meanwhile; choose again"))?.title)
+        assertNull(loginChoiceRefused(HubError.Tool("E_FORBIDDEN", "no")), "a trust refusal keeps its own words")
+        vm.detach()
+    }
+
     /** Review w03-3: a move that outlasted the call is read again later, not once mid-move. */
     @Test
     fun a_login_choice_that_may_still_run_reads_controls_state_again_later() = runTest {
@@ -596,10 +611,12 @@ class ControlChatTest {
 
         vm.answer("n1", true)?.join(); runCurrent()
         assertEquals("May have gone through", vm.state.value.error?.title)
+        assertTrue(vm.state.value.error?.body.orEmpty().contains("approval may have reached the hub"), "an approval's words, not a prompt's (w46-5)")
+        assertFalse(vm.state.value.error?.body.orEmpty().contains("conversation"))
         lose = false
         vm.answer("n1", false)?.join(); runCurrent()
         assertEquals("Already answered", vm.state.value.error?.title)
-        assertTrue(vm.state.value.error?.body.orEmpty().contains("first answer from this phone"))
+        assertTrue(vm.state.value.error?.body.orEmpty().contains("earlier approval from this phone"), "names the first answer (w46-5)")
 
         // n2 was never answered from here: a refusal is still another device's or an expiry.
         vm.answer("n2", true)?.join(); runCurrent()

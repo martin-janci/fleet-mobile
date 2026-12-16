@@ -5958,6 +5958,43 @@ class SessionViewModelTest {
         assertTrue(agentLineMaySend(vm.state.value))
     }
 
+    /** Review w46-2: the full-screen line empties when the hub took it, not after the follow-up read. */
+    @Test
+    fun a_full_screen_line_is_cleared_before_the_follow_up_read() = runTest {
+        val actions = FakeActions()
+        val vm = SessionViewModel(ID, FakeFleetState(listOf(row(status = "idle"))), actions, backgroundScope)
+        runCurrent()
+        actions.readGate = CompletableDeferred()
+        var accepted = 0
+        val job = vm.sendLine("y") { accepted++ }
+        runCurrent()
+        assertFalse(job.isCompleted, "the follow-up read is held open")
+        assertEquals(1, accepted, "the line left the field the moment the hub took it")
+        actions.readGate!!.complete(Unit)
+        job.join()
+        assertEquals(1, accepted)
+    }
+
+    /** Review w46-3: a lost command that did land starts a turn; the same words after it are a new send. */
+    @Test
+    fun a_lost_command_that_landed_is_not_replayed_on_the_next_tap() = runTest {
+        val actions = FakeActions()
+        val fleet = FakeFleetState(listOf(row(status = "idle")))
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        runCurrent()
+        actions.sendFails = HubError.Transport(IllegalStateException("connection reset"))
+        vm.sendQuick("continue").join()
+        runCurrent()
+        actions.sendFails = null
+        // It landed: the session ran a turn and stopped again.
+        fleet.sessions.value = fleet.sessions.value.map { it.copy(turnSeq = it.turnSeq + 1) }
+        runCurrent()
+        vm.sendQuick("continue").join()
+        runCurrent()
+        assertEquals(2, actions.sentIds.size)
+        assertTrue(actions.sentIds[1] != actions.sentIds[0], "a new turn since: a new prompt, not the hub's stored answer")
+    }
+
     /** Review w54-4: Send later pressed again after a lost answer repeats the first call: its id and its time. */
     @Test
     fun send_later_again_after_a_lost_answer_repeats_the_first_call() = runTest {

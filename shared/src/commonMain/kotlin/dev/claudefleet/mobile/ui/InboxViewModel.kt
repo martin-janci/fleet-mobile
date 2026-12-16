@@ -276,8 +276,9 @@ class InboxViewModel(
     fun confirmSwitch(row: SessionRow, switchAvailable: Boolean): Job? {
         val target = _state.value.switchTargets[row.id] ?: return null
         if (!inboxRowActions(row, mayWrite(), switchAvailable, null, level(row)).switchAccount) return null
-        // A restart is a write: a lost answer says it may have gone through (review w39-2).
-        return press(row.id, write = true) {
+        // A restart is a write: a lost answer says it may have gone through
+        // (review w39-2), in a restart's words: nothing is to be sent again (w46-5).
+        return press(row.id, write = true, mayHaveRunBody = mayHaveRestarted(loginLabel(target, accountName))) {
             try {
                 actions.restartUnder(row.id, target.profile ?: "")
             } catch (e: Throwable) {
@@ -332,7 +333,7 @@ class InboxViewModel(
      * refusal is the notice; a [write] whose outcome is unknown says so
      * ([friendlyWrite]) rather than that it failed.
      */
-    private fun press(sessionId: Long, write: Boolean = false, call: suspend () -> String?): Job? {
+    private fun press(sessionId: Long, write: Boolean = false, mayHaveRunBody: String = MAY_HAVE_RUN_PROMPT, call: suspend () -> String?): Job? {
         if (sessionId in _state.value.busy) return null
         _state.update { it.copy(busy = it.busy + sessionId, notices = it.notices - sessionId) }
         return scope.launch {
@@ -341,7 +342,7 @@ class InboxViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                (if (write) friendlyWrite(t) else friendly(t)).line()
+                (if (write) friendlyWrite(t, mayHaveRunBody) else friendly(t)).line()
             }
             _state.update {
                 it.copy(

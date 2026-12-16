@@ -335,6 +335,7 @@ class InboxViewModelTest {
         hub.restartFails = HubError.Transport(RuntimeException("connection reset"))
         vm.confirmSwitch(paused(), switchAvailable = true); runCurrent()
         assertTrue(vm.state.value.notices[2L].orEmpty().contains("may have", ignoreCase = true), vm.state.value.notices[2L])
+        assertTrue(vm.state.value.notices[2L].orEmpty().contains("may have restarted under"), "a restart's words, nothing to send again (w46-5)")
         assertNull(vm.state.value.switchTargets[2L])
         assertNull(vm.confirmSwitch(paused(), switchAvailable = true), "no second restart without a fresh first tap")
 

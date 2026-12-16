@@ -565,7 +565,7 @@ class ControlViewModel(
                     // Not a refusal: the move happened, to another host (review w24-2).
                     Friendly("Control started elsewhere", (t as HubError.Tool).message, isError = true, details = explain(t))
                 } else {
-                    friendly(t)
+                    loginChoiceRefused(t) ?: friendly(t)
                 }
                 local.update { it.copy(choosingLogin = false) }
                 readStatus()
@@ -597,13 +597,14 @@ class ControlViewModel(
     /**
      * Confirms this phone answered with no answer back ([mayHaveRun]): the
      * hub may have kept that first answer, so a later "not recorded" is this
-     * phone's own earlier tap, not another device's (review w39-3).
+     * phone's own earlier tap, not another device's (review w39-3). Kept with
+     * that first answer (true: an approval), so the line can name it (w46-5).
      */
-    private val mayHaveAnswered = mutableSetOf<String>()
+    private val mayHaveAnswered = mutableMapOf<String, Boolean>()
 
     /** What a confirm answer the hub did not record says, given whether this phone's earlier answer may be the one it kept. */
     private fun notRecordedFor(nonce: String, approved: Boolean): Friendly =
-        if (mayHaveAnswered.remove(nonce)) firstAnswerMayHaveCounted(approved) else notRecorded(approved)
+        mayHaveAnswered.remove(nonce)?.let { first -> firstAnswerMayHaveCounted(approved, first) } ?: notRecorded(approved)
 
     /** Approve or deny one of Control's calls; only on a tap, never pre-selected. */
     fun answer(nonce: String, approved: Boolean): Job? {
@@ -636,8 +637,9 @@ class ControlViewModel(
                     }
                 } else {
                     // An answer is a write: one whose outcome is unknown says so (review w39-3).
-                    if (mayHaveRun(t)) mayHaveAnswered += nonce
-                    local.update { it.copy(answering = it.answering - nonce, error = friendlyWrite(t)) }
+                    // The first answer is the one the hub keeps: a later lost one does not replace it.
+                    if (mayHaveRun(t) && nonce !in mayHaveAnswered) mayHaveAnswered[nonce] = approved
+                    local.update { it.copy(answering = it.answering - nonce, error = friendlyWrite(t, answerMayHaveReached(approved))) }
                 }
             }
         }
@@ -737,6 +739,25 @@ const val CONFIRM_CARD_TAG = "control.confirm."
 internal fun controlMovedElsewhere(t: Throwable): Boolean =
     t is HubError.Tool && t.code == "E_INVALID_STATE" && t.message.startsWith("Control could not be started on") && " runs on " in t.message
 
+/**
+ * A login choice the hub said no to, in its own sentence: a strict start
+ * refused as `E_HOST_OFFLINE` ("Control cannot be started on X now: … Nothing
+ * was changed") may be no outage at all (claude missing, an org), and the
+ * fixed "The host is offline / It answers again once it is back" suggested
+ * the pick was kept and waited; `E_CONFLICT` is a move made meanwhile, not a
+ * refusal (review w48-3). Null for anything [friendly] words better.
+ */
+internal fun loginChoiceRefused(t: Throwable): Friendly? {
+    if (t !is HubError.Tool) return null
+    return when (t.code) {
+        "E_CONFLICT" -> Friendly("Control was moved meanwhile", t.message, isError = true, details = explain(t))
+        in LOGIN_CHOICE_REFUSALS -> Friendly("Control was not moved", t.message, isError = true, details = explain(t))
+        else -> null
+    }
+}
+
+private val LOGIN_CHOICE_REFUSALS = setOf("E_HOST_OFFLINE", "E_AGENT_OFFLINE", "E_INVALID_STATE", "E_INVALID")
+
 /** An answer that failed because the hub no longer has the confirm: answered elsewhere, or expired. */
 internal fun confirmGone(t: Throwable): Boolean = t is HubError.Tool && t.code in CONFIRM_GONE_CODES
 
@@ -749,10 +770,20 @@ internal fun notRecorded(approved: Boolean): Friendly = Friendly(
     isError = false,
 )
 
-/** A confirm answer not recorded after this phone's own earlier answer was lost on the way back: that one may be the answer the hub kept (review w39-3). */
-internal fun firstAnswerMayHaveCounted(approved: Boolean): Friendly = Friendly(
+private fun answerWord(approved: Boolean) = if (approved) "approval" else "denial"
+
+/** [friendlyWrite]'s next step for a confirm answer whose answer was lost: the card stays up, and there is no conversation to check (review w46-5). */
+internal fun answerMayHaveReached(approved: Boolean): String =
+    "Your ${answerWord(approved)} may have reached the hub, which keeps the first answer it gets. Answering again changes nothing if it did."
+
+/**
+ * A confirm answer not recorded after this phone's own earlier answer
+ * ([first]: an approval) was lost on the way back: that one may be the
+ * answer the hub kept (review w39-3), and the line names it (w46-5).
+ */
+internal fun firstAnswerMayHaveCounted(approved: Boolean, first: Boolean): Friendly = Friendly(
     "Already answered",
-    "This ${if (approved) "approval" else "denial"} was not recorded. Your first answer from this phone may already have gone through: the hub keeps the first answer it gets.",
+    "This ${answerWord(approved)} was not recorded. Your earlier ${answerWord(first)} from this phone may already have counted: the hub keeps the first answer it gets.",
     isError = false,
 )
 
