@@ -156,6 +156,7 @@ import dev.claudefleet.mobile.ui.FormContext
 import dev.claudefleet.mobile.ui.ControlForms
 import dev.claudefleet.mobile.ui.ControlHeader
 import dev.claudefleet.mobile.ui.ControlLoginAction
+import dev.claudefleet.mobile.ui.controlSubtitle
 import dev.claudefleet.mobile.ui.ControlRestartAction
 import dev.claudefleet.mobile.ui.ControlViewModel
 import dev.claudefleet.mobile.ui.MissionsUiState
@@ -269,11 +270,14 @@ import dev.claudefleet.mobile.ui.filesLine
 import dev.claudefleet.mobile.ui.moreFooter
 import dev.claudefleet.mobile.ui.moreSubtitle
 import dev.claudefleet.mobile.ui.inboxRows
+import dev.claudefleet.mobile.ui.freshRowAfterTap
+import dev.claudefleet.mobile.ui.retryTapSentNothing
 import dev.claudefleet.mobile.ui.proposedRows
 import dev.claudefleet.mobile.ui.pausedRows
 import dev.claudefleet.mobile.ui.runningRows
 import dev.claudefleet.mobile.ui.answersHere
 import dev.claudefleet.mobile.ui.autofixLogin
+import dev.claudefleet.mobile.ui.autofixSession
 import dev.claudefleet.mobile.ui.doneTodayRows
 import dev.claudefleet.mobile.model.localMidnight
 import dev.claudefleet.mobile.data.NetworkSignal
@@ -453,7 +457,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -515,6 +523,8 @@ class AppContainer(
      * and then the hub learns nothing and GitHub releases are asked instead.
      */
     clientPlatform: ClientPlatform? = null,
+    /** Ages a [noteForSession] line; a test hands in its own. */
+    private val noteClock: TimeSource = TimeSource.Monotonic,
 ) {
     init {
         clientPlatform?.let { p -> clientHeaderValue(p, appVersion)?.let { FleetClient.header = it } }
@@ -589,6 +599,32 @@ class AppContainer(
         _conversationFind.value = sessionId to query
     }
 
+    /**
+     * A line for a session's screen from outside it (a notification's Retry
+     * that sent nothing, review w39-1), taken by that screen exactly once.
+     */
+    private val _sessionNote = MutableStateFlow<Pair<Long, dev.claudefleet.mobile.ui.Friendly>?>(null)
+    val sessionNote: StateFlow<Pair<Long, dev.claudefleet.mobile.ui.Friendly>?> = _sessionNote.asStateFlow()
+    private var sessionNoteAt: TimeMark? = null
+
+    fun noteForSession(sessionId: Long, note: dev.claudefleet.mobile.ui.Friendly) {
+        sessionNoteAt = noteClock.markNow()
+        _sessionNote.value = sessionId to note
+    }
+
+    /**
+     * [sessionId]'s pending note, once; then null. A note older than
+     * [SESSION_NOTE_TTL] is dropped instead: the person left the session
+     * before it was written, and "Nothing was sent" hours later reads out of
+     * context (review w46-1).
+     */
+    fun consumeSessionNote(sessionId: Long): dev.claudefleet.mobile.ui.Friendly? {
+        var taken: dev.claudefleet.mobile.ui.Friendly? = null
+        _sessionNote.update { if (it?.first == sessionId) { taken = it.second; null } else it }
+        val fresh = sessionNoteAt?.let { it.elapsedNow() <= SESSION_NOTE_TTL } ?: false
+        return taken?.takeIf { fresh }
+    }
+
     /** [sessionId]'s pending Find query, once; then null. */
     fun consumeConversationFind(sessionId: Long): String? {
         var taken: String? = null
@@ -623,6 +659,16 @@ class AppContainer(
 
     /** Taken exactly once; null when the tap was posted for another hub, which must never retry here. */
     fun consumeRetrySession(): Long? = _retrySession.getAndUpdate { null }?.takeIf { tapIsForThisHub(sessionTapHub) }
+
+    /**
+     * Run [retry] for each parked notification Retry, each taken once. The
+     * work is never keyed on the value it consumes: an effect keyed on
+     * [retrySession] is cancelled by its own [consumeRetrySession] at the next
+     * recomposition, before the suspending re-read lets it send (review w46-1).
+     */
+    suspend fun takeRetryTaps(retry: suspend (Long) -> Unit) {
+        retrySession.filterNotNull().collect { consumeRetrySession()?.let { id -> retry(id) } }
+    }
 
     /** A mission's notification (its tap or Review grant): open that mission, its grant card first. Parked like [openSession]. */
     private val _openMission = MutableStateFlow<Long?>(null)
@@ -1092,6 +1138,9 @@ private const val SPLASH_PARTICLES = 22
 /** How long a notification's Retry waits for its session's row (a cold start connects first) before it gives up. */
 private const val RETRY_WAIT_MS = 30_000L
 
+/** How long a [AppContainer.noteForSession] line waits for its session's screen. */
+private val SESSION_NOTE_TTL = 2.minutes
+
 /**
  * A scope for view models and the repository: composition-lived, but **not**
  * the UI dispatcher.
@@ -1318,7 +1367,7 @@ private fun ControlTab(
                 autofixCanApply = autofixCanApply,
                 control = ControlChrome(
                     header = {
-                        ControlHeader(subtitle, views, actions = {
+                        ControlHeader(controlSubtitle(subtitle, controlState), views, actions = {
                             // The dial is a setting, not news: it sits in the header (2026-11-11).
                             if (autonomyOn) AutonomyChip(autonomyState, onSet = { autonomy.set(it); Unit }, onDismissError = autonomy::dismissError, short = true)
                             ControlLoginAction(controlState, onOpen = { control.loadLogins(); Unit }, onChoose = { control.chooseLogin(it); Unit })
@@ -1367,6 +1416,8 @@ private fun ControlTab(
             onAnswer = answerConfirm,
             onDismissError = control::dismissError,
             onHide = control::hide,
+            onOpenLogins = { control.loadLogins(); Unit },
+            onChooseLogin = { control.chooseLogin(it); Unit },
             below = {
                 EscalationCards(
                     all = escalationCards,
@@ -1543,6 +1594,12 @@ private fun FleetRoute(
     LaunchedEffect(reviewRequestsVm, reviewAsksLive, reviewAsksServed) {
         if (reviewAsksLive && reviewAsksServed) reviewRequestsVm.refresh()
     }
+    // An agent's action waiting for an answer is an Inbox row and counts on
+    // its badge (agents step 5), and no frame says one arrived: read on every
+    // connect, as the review asks are, not only when the Inbox shows (review w39-5).
+    LaunchedEffect(agentActionsVm, reviewAsksLive, agentActionsState.available) {
+        if (reviewAsksLive) agentActionsVm.refresh()
+    }
     val missionsState by missions.state.collectAsState()
     // The Inbox rows' inline answers (G5.4): the session screen's own calls.
     // Here, not under the Inbox, so a Not waiting outlives a tab switch.
@@ -1666,13 +1723,13 @@ private fun FleetRoute(
     // A failure notification's Retry: the session is opened above; once its
     // row is here, the Inbox's own Retry sends its last prompt again (it
     // checks the row still failed and this device may write).
-    val retryRequest by container.retrySession.collectAsState()
-    LaunchedEffect(retryRequest) {
-        if (retryRequest != null) {
-            container.consumeRetrySession()?.let { id ->
-                val row = withTimeoutOrNull(RETRY_WAIT_MS) { repository.sessions.first { rows -> rows.any { it.id == id } }.first { it.id == id } }
-                row?.let { inboxActions.retry(it, repository.capabilities.value.switchAccount) }
-            }
+    LaunchedEffect(repository, inboxActions) {
+        container.takeRetryTaps { id ->
+            // Judged on a read made after the tap, never on the rows kept
+            // from before the app went to the background (review w39-1).
+            val row = withTimeoutOrNull(RETRY_WAIT_MS) { freshRowAfterTap(repository, id) }
+            val sent = row?.let { inboxActions.retry(it, repository.capabilities.value.switchAccount) }
+            if (sent == null) container.noteForSession(id, retryTapSentNothing(row))
         }
     }
     // A mission's notification: the mission's detail, its grant card first, over nothing else.
@@ -2296,8 +2353,6 @@ private fun FleetRoute(
                     val proposedList = remember(all, access, inboxState.setAside) { proposedRows(all, access, inboxState.setAside) }
                     // A mission that waits on a person is an Inbox row (G5.4): read the missions when the Inbox shows.
                     LaunchedEffect(missionsState.available) { if (missionsState.available) missions.refresh() }
-                    // So is an agent's action waiting for an answer (agents step 5).
-                    LaunchedEffect(agentActionsState.available) { agentActionsVm.refresh() }
                     // Whether Pause all holds an approved action (review w52-4): read once while one waits.
                     val actionsWait = agentActionsState.pending.isNotEmpty()
                     LaunchedEffect(actionsWait, automationState.available) {
@@ -2305,6 +2360,9 @@ private fun FleetRoute(
                     }
                     // So is a review a colleague asked of this person ("Ask for review…").
                     LaunchedEffect(Unit) { reviewRequestsVm.refresh() }
+                    // And an agent's action: no frame says one arrived, so opening the
+                    // Inbox reads them too, as well as each connect (review w46-4).
+                    LaunchedEffect(agentActionsState.available) { agentActionsVm.refresh() }
                     // And a routine that failed (review w09-7).
                     LaunchedEffect(Unit) { failedRoutinesVm.refresh() }
                     val missionRows = remember(missionsState.missions, missionsState.available) {
@@ -2755,6 +2813,11 @@ private fun FleetRoute(
                         onLater = { autofix.later(it) },
                         onDismissError = autofix::dismissError,
                         loginFor = { f -> autofixLogin(f, repository.sessions.value, repository.hosts.value) },
+                        sessionFor = { f -> autofixSession(f, repository.sessions.value) },
+                        onOpenSession = { id ->
+                            autofix.close()
+                            nav.open(id)
+                        },
                     ),
                 )
             }
@@ -3633,6 +3696,11 @@ private fun SessionRoute(
             selectTab(SessionTab.Conversation)
         }
     }
+    // A line left for this screen from outside it (a notification's Retry that sent nothing).
+    val sessionNote by container.sessionNote.collectAsState()
+    LaunchedEffect(sessionNote, sessionId) {
+        container.consumeSessionNote(sessionId)?.let(vm::showNote)
+    }
     // Back closes an open diff, commit or file in the Files tab before it
     // leaves the session; composed after `App`'s handler, so asked first.
     val filesOpen = workspace && sessionTab == SessionTab.Files && repoFiles?.views?.isNotEmpty() == true
@@ -3676,6 +3744,7 @@ private fun SessionRoute(
         onEdit = { vm.edit(it.name, it.tags) },
         onStartBackground = { name, prompt, options -> vm.startBackground(name, prompt, options) },
         onSendCommand = { vm.sendCommand(it) },
+        onSendLine = { line, accepted -> vm.sendLine(line, accepted) },
         onRelaunchWith = { model, effort -> vm.relaunchWith(model, effort) },
         quickReplies = chips,
         // The list is the hub owner's: only a device that may write the

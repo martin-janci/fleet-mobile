@@ -38,6 +38,18 @@ class HostLoadTest {
         assertNull(troubleSentence(l))
     }
 
+    /** Review 12-08 w54-5: the fleet's own `health.*` limits, not only the hub's defaults. */
+    @Test
+    fun the_fleets_limits_come_from_its_settings_and_decide_the_trouble() {
+        assertEquals(LoadLimits(), loadLimitsOf(emptyMap()), "an older hub, or a device with no get_settings")
+        assertEquals(LoadLimits(), loadLimitsOf(mapOf("health.disk_low_pct" to "soon", "health.cpu_busy_pct" to "140")))
+        val limits = loadLimitsOf(mapOf("health.disk_low_pct" to "80", "health.mem_low_pct" to "20.0", "health.cpu_busy_pct" to "70"))
+        assertEquals(LoadLimits(diskLowPct = 80, memLowPct = 20, cpuBusyPct = 70), limits)
+        // 85 % of the disk used: fine at the default 90, low at the fleet's 80.
+        assertNull(hostLoad(host(free = 15), now).trouble)
+        assertEquals("disk 85%", hostLoad(host(free = 15), now, limits).trouble)
+    }
+
     @Test
     fun trouble_is_named_worst_first_and_only_on_a_fresh_sample() {
         assertEquals("offline", hostLoad(host(reachable = false), now).trouble)

@@ -790,10 +790,23 @@ fun commentAuthor(c: TaskComment): String {
 /** What a fleet comment's post to the tracker says beside it (the desktop's `postStateLabel`). */
 fun commentPostLine(post: CommentPost?, tracker: String): String? = when (post?.state) {
     "done" -> "Sent to $tracker"
-    "pending" -> post.error?.let { "Sending… (retrying: $it)" } ?: "Sending…"
+    // The hub's in-flight marker is not a failure to retry from (review w29-6).
+    "pending" -> post.error?.takeUnless { commentPostSending(post) }?.let { "Sending… (retrying: $it)" } ?: "Sending…"
+    "sending" -> "Sending…"
     "failed" -> "Not sent: ${post.error ?: "the tracker refused it"}"
     else -> null
 }
+
+/**
+ * The post is on its way to the tracker now: the hub serves its internal
+ * `sending` marker as the post's error, or (a newer hub) a `sending` state
+ * (review w29-6). Deleting the comment then cannot stop it.
+ */
+fun commentPostSending(post: CommentPost?): Boolean =
+    post?.state == "sending" || (post?.state == "pending" && post.error == COMMENT_POST_SENDING)
+
+/** The hub's `WRITE_SENDING` marker (store/tracker_writes.rs). */
+private const val COMMENT_POST_SENDING = "sending"
 
 /** `work { tracker_comments }`: the ticket's own comments at its tracker, oldest first. */
 @Serializable

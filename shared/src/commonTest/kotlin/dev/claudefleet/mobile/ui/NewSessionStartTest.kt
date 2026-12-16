@@ -388,7 +388,8 @@ class NewSessionStartTest {
         vm.create()
         runCurrent()
 
-        assertEquals(listOf("start FLEET-151 pine -"), work.calls)
+        // Review w10-6: this hub takes no `plan_first`, so no brief is typed ahead of the paragraph.
+        assertEquals(listOf("start FLEET-151 pine - no_brief"), work.calls)
         assertEquals(listOf(work.started.id to "Keep the public API as it is.\n\n" + planFirstBrief("1970-01-01")), actions.messages)
     }
 

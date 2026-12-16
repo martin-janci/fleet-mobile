@@ -123,7 +123,7 @@ fun HostDetailSheet(state: HostDetailUiState, handlers: HostDetailHandlers, nowS
                     }
                     host?.let { h -> LoginsBlock(remember(h.alias, h.signedOutLogins, h.claudeProfiles) { loginLines(h) { utcOffsetSeconds(it) } }, state.loginConflicts) }
                     // Host health (claude-fleet #913): the load now, and what it means when it is trouble.
-                    host?.takeIf { it.healthAt != null }?.let { hostLoad(it, nowSeconds) }?.let { load ->
+                    host?.takeIf { it.healthAt != null }?.let { hostLoad(it, nowSeconds, state.limits) }?.let { load ->
                         Text(
                             (loadParts(load) + checkedAgo(load.at, nowSeconds)).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,

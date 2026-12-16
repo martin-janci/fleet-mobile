@@ -237,6 +237,8 @@ fun SessionScreen(
     /** ⋮ Background agent…'s Start ([SessionViewModel.startBackground]). */
     onStartBackground: (String, String, BackgroundOptions) -> Unit = { _, _, _ -> },
     onSendCommand: (String) -> Unit,
+    /** A full-screen agent line, and what to run once the hub took it ([SessionViewModel.sendLine]). */
+    onSendLine: (String, () -> Unit) -> Unit = { text, _ -> onSendCommand(text) },
     /** A model / effort pick that relaunches the session ([SessionViewModel.relaunchWith]). */
     onRelaunchWith: (model: String?, effort: String?) -> Unit = { _, _ -> },
     /** The chip row's own content — the fleet's list, see `ui/QuickReplies.kt`. */
@@ -1279,9 +1281,10 @@ fun SessionScreen(
                         is AgentPress.Key -> onPaneKey(press.key)
                     }
                 },
-                onSendLine = onSendCommand,
+                onSendLine = onSendLine,
                 onCapture = onShowTerminal,
                 onExit = { onFull(SessionFull.None) },
+                onDismissError = onDismissError,
             )
         }
     }
@@ -3545,14 +3548,16 @@ private fun QuickReplyChip(
         val hold by rememberUpdatedState(onLongClick)
         val on by rememberUpdatedState(enabled)
         Box(
-            modifier = Modifier.matchParentSize().pointerInput(interaction) {
+            // Keyed on whether there is a hold: without one the gesture gets no
+            // `onLongPress`, so a slow tap still taps (review w10-5).
+            modifier = Modifier.matchParentSize().pointerInput(interaction, onLongClick != null) {
                 detectTapGestures(
                     onPress = { at ->
                         val press = PressInteraction.Press(at)
                         interaction.emit(press)
                         interaction.emit(if (tryAwaitRelease()) PressInteraction.Release(press) else PressInteraction.Cancel(press))
                     },
-                    onLongPress = { hold?.invoke() },
+                    onLongPress = if (onLongClick != null) ({ hold?.invoke() }) else null,
                     onTap = { if (on) tap() },
                 )
             },

@@ -41,6 +41,22 @@ data class HostLoad(
 /** `health.disk_low_pct`, `health.mem_low_pct` (available), `health.cpu_busy_pct`: the hub's defaults. */
 data class LoadLimits(val diskLowPct: Int = 90, val memLowPct: Int = 10, val cpuBusyPct: Int = 90)
 
+/**
+ * The fleet's own limits out of `get_settings`' values, so the phone marks a
+ * host where the desktop does (review 12-08 w54-5). A key that is absent (an
+ * older hub, a device with no `get_settings`) or not a percent keeps the default.
+ */
+fun loadLimitsOf(settings: Map<String, String>): LoadLimits {
+    val d = LoadLimits()
+    fun pct(key: String, fallback: Int): Int =
+        settings[key]?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..100.0 }?.roundToInt() ?: fallback
+    return LoadLimits(
+        diskLowPct = pct("health.disk_low_pct", d.diskLowPct),
+        memLowPct = pct("health.mem_low_pct", d.memLowPct),
+        cpuBusyPct = pct("health.cpu_busy_pct", d.cpuBusyPct),
+    )
+}
+
 /** The same value as claude-fleet's `health::HEALTH_SAMPLE_FRESH_SECS`. */
 const val HEALTH_SAMPLE_FRESH_SECS: Long = 3600
 

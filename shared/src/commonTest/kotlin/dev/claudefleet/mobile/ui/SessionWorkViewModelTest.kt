@@ -186,6 +186,9 @@ internal class FakeWorkActions : WorkActions {
     override suspend fun start(key: String, hostAlias: String, projectId: Long?, worktree: String?, planFirst: String): SessionRow =
         record("start $key $hostAlias ${projectId ?: "-"}" + (worktree?.let { " wt=$it" } ?: "") + " plan_first=${planFirst.lines().first()}")
 
+    override suspend fun startUnbriefed(key: String, hostAlias: String, projectId: Long?, worktree: String?): SessionRow =
+        record("start $key $hostAlias ${projectId ?: "-"}" + (worktree?.let { " wt=$it" } ?: "") + " no_brief")
+
     var previewAnswer: StartPreview? = null
     val previewCalls = mutableListOf<String>()
 

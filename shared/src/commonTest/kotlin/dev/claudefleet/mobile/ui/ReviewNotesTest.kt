@@ -143,6 +143,14 @@ class ReviewNotesTest {
         assertNull(memory.pending(7), "the next send is a new one")
     }
 
+    /** Review 12-08 w43-7: a split-diff cell says its side, its line and its text to TalkBack. */
+    @Test
+    fun a_split_diff_cell_says_which_side_it_is() {
+        assertEquals("Removed, line 12: val a = 1", splitCellWords(CodeLine("-val a = 1", LineKind.Removed, old = 12), 12))
+        assertEquals("Added, line 13: val a = 2", splitCellWords(CodeLine("+val a = 2", LineKind.Added, new = 13), 13))
+        assertEquals("Unchanged, line 3: blank", splitCellWords(CodeLine(" ", LineKind.Plain, old = 3, new = 3), 3))
+    }
+
     @Test
     fun a_failed_resolve_is_said_in_the_sheet() = runTest {
         val note = ReviewNote(id = 5, path = a.path, line = a.line, side = a.side, quote = "x", body = "b")

@@ -1,5 +1,6 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.ui.components.ErrorBanner
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -238,10 +239,12 @@ internal fun AgentFullscreen(
     state: SessionUiState,
     agent: String,
     onPress: (AgentPress) -> Unit,
-    onSendLine: (String) -> Unit,
+    /** A typed line, and what to run once the hub took it: the field empties then, not before (review w38-5). */
+    onSendLine: (String, () -> Unit) -> Unit,
     onCapture: () -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissError: () -> Unit = {},
 ) {
     val exitPx = with(LocalDensity.current) { SWIPE_EXIT.toPx() }
     var typing by remember { mutableStateOf(false) }
@@ -338,11 +341,16 @@ internal fun AgentFullscreen(
                         modifier = Modifier.heightIn(min = OrbitTokens.spacing("touch-min").dp).widthIn(min = 44.dp),
                     ) { Text("⌨", style = Fleet.type.code, modifier = Modifier.clearAndSetSemantics { contentDescription = if (typing) "Hide the keyboard" else "Type a line" }) }
                 }
+                // Over the full-screen surface, which hides the screen's own banner (review w38-5).
+                ErrorBanner(state.error, onDismiss = onDismissError)
                 if (typing) {
+                    // The keyboard's Send obeys what the button does: nothing
+                    // while another write is out or a question is open.
+                    val may = agentLineMaySend(state)
                     val send = {
-                        if (line.isNotBlank()) {
-                            onSendLine(line)
-                            line = ""
+                        val sent = line
+                        if (sent.isNotBlank() && may) {
+                            onSendLine(sent) { if (line == sent) line = "" }
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -355,7 +363,7 @@ internal fun AgentFullscreen(
                             keyboardActions = KeyboardActions(onSend = { send() }),
                             modifier = Modifier.weight(1f).testTag(AGENT_FULLSCREEN_LINE_TAG),
                         )
-                        IconButton(onClick = send, enabled = state.connected && state.card == null) {
+                        IconButton(onClick = send, enabled = may) {
                             Icon(FleetIcons.Send, contentDescription = "Send")
                         }
                     }
@@ -364,6 +372,9 @@ internal fun AgentFullscreen(
         }
     }
 }
+
+/** The full-screen agent's line may go out: no write in flight, no question open (review w38-5). */
+internal fun agentLineMaySend(state: SessionUiState): Boolean = state.canSendQuick && state.card == null
 
 /** How far down the top line a finger travels to leave full screen. */
 private val SWIPE_EXIT = 72.dp

@@ -118,6 +118,14 @@ interface WorkActions {
     suspend fun start(key: String, hostAlias: String, projectId: Long?, worktree: String?, planFirst: String): SessionRow =
         start(key, hostAlias, projectId, worktree)
 
+    /**
+     * [start] without the ticket's brief (`with_brief` not sent): Plan first
+     * on a hub that does not take `plan_first`, where the paragraph is the
+     * session's first message (review w10-6).
+     */
+    suspend fun startUnbriefed(key: String, hostAlias: String, projectId: Long?, worktree: String?): SessionRow =
+        start(key, hostAlias, projectId, worktree)
+
     /** Where starting [key] would land, nothing made (`work_link preview_start`). */
     suspend fun previewStart(key: String, hostAlias: String, projectId: Long? = null): StartPreview =
         throw UnsupportedOperationException("preview_start")
@@ -337,6 +345,9 @@ class HubWorkActions(private val session: AppSession) : WorkActions {
 
     override suspend fun start(key: String, hostAlias: String, projectId: Long?, worktree: String?, planFirst: String): SessionRow =
         session.withClient { it.startWork(key, hostAlias, projectId, worktree, planFirst) }
+
+    override suspend fun startUnbriefed(key: String, hostAlias: String, projectId: Long?, worktree: String?): SessionRow =
+        session.withClient { it.startWork(key, hostAlias, projectId, worktree, withBrief = false) }
 
     override suspend fun previewStart(key: String, hostAlias: String, projectId: Long?): StartPreview =
         session.withClient { it.previewStartWork(key, hostAlias, projectId) }

@@ -804,6 +804,9 @@ class NewSessionViewModel(
             try {
                 val row = when {
                     plan != null -> actions.start(key, host, s.projectId, worktree, plan)
+                    // Plan first on a hub without `plan_first`: no brief ahead
+                    // of the paragraph, which goes as the first message (review w10-6).
+                    s.planFirst -> actions.startUnbriefed(key, host, s.projectId, worktree)
                     worktree != null -> actions.start(key, host, s.projectId, worktree)
                     else -> actions.start(key, host, s.projectId)
                 }
