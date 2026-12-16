@@ -155,6 +155,7 @@ import dev.claudefleet.mobile.ui.FormContext
 import dev.claudefleet.mobile.ui.ControlForms
 import dev.claudefleet.mobile.ui.ControlHeader
 import dev.claudefleet.mobile.ui.ControlLoginAction
+import dev.claudefleet.mobile.ui.controlSubtitle
 import dev.claudefleet.mobile.ui.ControlRestartAction
 import dev.claudefleet.mobile.ui.ControlViewModel
 import dev.claudefleet.mobile.ui.MissionsUiState
@@ -1317,7 +1318,7 @@ private fun ControlTab(
                 autofixCanApply = autofixCanApply,
                 control = ControlChrome(
                     header = {
-                        ControlHeader(subtitle, views, actions = {
+                        ControlHeader(controlSubtitle(subtitle, controlState), views, actions = {
                             // The dial is a setting, not news: it sits in the header (2026-11-11).
                             if (autonomyOn) AutonomyChip(autonomyState, onSet = { autonomy.set(it); Unit }, onDismissError = autonomy::dismissError, short = true)
                             ControlLoginAction(controlState, onOpen = { control.loadLogins(); Unit }, onChoose = { control.chooseLogin(it); Unit })
@@ -1366,6 +1367,8 @@ private fun ControlTab(
             onAnswer = answerConfirm,
             onDismissError = control::dismissError,
             onHide = control::hide,
+            onOpenLogins = { control.loadLogins(); Unit },
+            onChooseLogin = { control.chooseLogin(it); Unit },
             below = {
                 EscalationCards(
                     all = escalationCards,

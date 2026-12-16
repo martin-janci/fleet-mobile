@@ -358,7 +358,13 @@ the log the hub reads afterwards.
   conversation under a "Control · N need you" header, the calls it waits on
   a person for as Approve / Deny cards above the composer, what needs you as
   escalation cards (Open, Later), and the threads and missions it handed
-  out, with a task graph card and a *Steer* box for a mission.
+  out, with a task graph card and a *Steer* box for a mission. The header
+  has **Restart** (restarts Control's own session after one confirm; its
+  conversation continues) and, where the hub offers it, **Login**: Automatic,
+  or the host and account Control signs in with, chosen by hand from the
+  logins it can take (with each account's room) and the ones it cannot (with
+  why). The sheet says where Control runs now, and a choice the hub refuses
+  is said in the tab's banner.
 - **Appearance** (Settings → This phone) — Theme (Sun, System, Light, Dark;
   Sun follows the sun in your time zone), Contrast (Soft, Standard, High),
   Accent and Motion, painted by the desktop's palette engine.

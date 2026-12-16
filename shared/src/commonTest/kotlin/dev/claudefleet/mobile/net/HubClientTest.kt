@@ -98,6 +98,53 @@ private fun JsonObject.args(): JsonObject = this["params"]!!.jsonObject["argumen
 
 class HubClientTest {
 
+    /**
+     * Review w03-9: the phone's `operator_login` model against the hub's own
+     * JSON (`OperatorLoginView` in claude-fleet's `service/operator_login.rs`:
+     * `PinnedLogin`, `OperatorAccount`, `Candidate`, `Excluded`), and the
+     * arguments of each action. A rename on either side fails here rather
+     * than as "The hub's answer couldn't be read" on the phone.
+     */
+    @Test
+    fun operator_login_reads_the_hubs_answer_and_sends_its_arguments() = runTest {
+        val answer = """{"pinned":null,
+            "current":{"host_alias":"mac","profile":null,"account_uuid":"u-1","email":"a@x.io","used_pct":63.5,"state":"near_limit","label":"near its limit"},
+            "choices":[{"host_alias":"mac","profile":"work","account_uuid":"u-2","email":"b@x.io","used_pct":20.0,"cpu_pct":3.5,"score":0.8,"reasons":["most headroom"]},
+                       {"host_alias":"htz","profile":null,"account_uuid":"u-3","score":0.1,"reasons":[]}],
+            "unavailable":[{"host_alias":"pine","profile":null,"host":true,"why":"host is down or hidden"},
+                           {"host_alias":"mac","profile":"old","host":false,"why":"signed out"}]}"""
+        val sent = mutableListOf<JsonObject>()
+        val hub = clientAnswering { body -> sent += body; answer }
+
+        val v = hub.operatorLogin("list")
+        assertNull(v.pinned)
+        assertTrue(v.canChoose, "absent from a hub before the field: true")
+        assertEquals("mac", v.current?.hostAlias)
+        assertNull(v.current?.profile)
+        assertEquals("near_limit", v.current?.state)
+        assertEquals("near its limit", v.current?.label)
+        assertEquals(listOf("mac" to "work", "htz" to null), v.choices.map { it.hostAlias to it.profile })
+        assertEquals(20.0, v.choices[0].usedPct)
+        assertNull(v.choices[1].usedPct)
+        assertEquals(listOf(true, false), v.unavailable.map { it.host })
+        assertEquals("signed out", v.unavailable[1].why)
+
+        hub.operatorLogin("set", "mac", null)
+        hub.operatorLogin("set", "mac", "work")
+        hub.operatorLogin("auto")
+        assertEquals(listOf("operator_login"), sent.map { it.tool() }.distinct())
+        assertEquals("""{"action":"list"}""", sent[0].args().toString())
+        // "" = the host's own login.
+        assertEquals("""{"action":"set","host_alias":"mac","profile":""}""", sent[1].args().toString())
+        assertEquals("""{"action":"set","host_alias":"mac","profile":"work"}""", sent[2].args().toString())
+        assertEquals("""{"action":"auto"}""", sent[3].args().toString())
+
+        val refusedToChoose = clientAnswering { """{"pinned":{"host_alias":"mac","profile":"work"},"current":null,"can_choose":false,"choices":[],"unavailable":[]}""" }
+            .operatorLogin("list")
+        assertFalse(refusedToChoose.canChoose)
+        assertEquals("work", refusedToChoose.pinned?.profile)
+    }
+
 
     /**
      * `"isError": false` is a success, and a spec-compliant server sends it on

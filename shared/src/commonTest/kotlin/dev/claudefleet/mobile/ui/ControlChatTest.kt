@@ -10,6 +10,7 @@ import dev.claudefleet.mobile.model.HandoffItem
 import dev.claudefleet.mobile.model.FieldProblem
 import dev.claudefleet.mobile.model.FormView
 import dev.claudefleet.mobile.model.LoginChoice
+import dev.claudefleet.mobile.model.OperatorAccount
 import dev.claudefleet.mobile.model.OperatorLoginView
 import dev.claudefleet.mobile.model.OperatorStatus
 import dev.claudefleet.mobile.model.PinnedLogin
@@ -95,8 +96,11 @@ private class FakeControl(var status: OperatorStatus) : ControlActions, AgentAct
     val chosen = mutableListOf<PinnedLogin?>()
     var view = OperatorLoginView(choices = listOf(LoginChoice("mac", "work", usedPct = 20.0)))
     override suspend fun logins(): OperatorLoginView = view
+    /** Thrown by [chooseLogin]: the hub refused the choice, or the restart under it failed. */
+    var chooseFails: Throwable? = null
     override suspend fun chooseLogin(login: PinnedLogin?): OperatorLoginView {
         chosen += login
+        chooseFails?.let { throw it }
         status = status.copy(pinned = login)
         return view.copy(pinned = login)
     }
@@ -215,6 +219,116 @@ class ControlChatTest {
 
         vm.chooseLogin(null)?.join(); runCurrent()
         assertNull(vm.state.value.pinned)
+        vm.detach()
+    }
+
+    /** Reviews w03-1, w16-3, w19-1: the sheet is closed by then, so the tab's banner says it, with the hub's reason. */
+    @Test
+    fun a_refused_login_choice_is_said_in_the_banner_and_can_be_chosen_again() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        fake.chooseFails = HubError.Tool("E_INVALID_STATE", "Control cannot run on mac under login work: at its limit")
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+
+        vm.chooseLogin(PinnedLogin("mac", "work"))?.join(); runCurrent()
+
+        val said = vm.state.value.error
+        assertTrue(said != null && said.isError)
+        assertTrue("at its limit" in said!!.line(), said.line())
+        assertNull(vm.state.value.pinned)
+        assertFalse(vm.state.value.choosingLogin)
+        assertNull(vm.state.value.loginError)
+
+        fake.chooseFails = null
+        vm.chooseLogin(PinnedLogin("mac", "work"))?.join(); runCurrent()
+        assertEquals(2, fake.chosen.size)
+        assertEquals(PinnedLogin("mac", "work"), vm.state.value.pinned)
+        vm.detach()
+    }
+
+    /** Review w03-3: a move that outlasted the call is read again later, not once mid-move. */
+    @Test
+    fun a_login_choice_that_may_still_run_reads_controls_state_again_later() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        fake.chooseFails = HubError.Tool("E_TIMEOUT", "timed out")
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100_000)
+        vm.attach(); runCurrent()
+        vm.chooseLogin(PinnedLogin("pine", null))?.join(); runCurrent()
+        assertEquals("Control may still be moving", vm.state.value.error?.title)
+        val reads = fake.statusReads
+
+        fake.status = OperatorStatus(ready = true, session = SessionRow(id = 9, hostAlias = "pine"), pinned = PinnedLogin("pine", null))
+        advanceTimeBy(6_000); runCurrent()
+
+        assertTrue(fake.statusReads > reads)
+        assertEquals(9L, vm.state.value.sessionId)
+        vm.detach()
+    }
+
+    /** Reviews w03-4, w16-2: the list answer's pin is newer than the status read when the tab opened. */
+    @Test
+    fun the_list_answers_pin_replaces_the_one_the_tab_read_earlier() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+        assertNull(vm.state.value.pinned)
+        // Pinned on the desktop since.
+        fake.view = fake.view.copy(pinned = PinnedLogin("mac", "work"), current = OperatorAccount("mac", null, state = "limit", label = "Paused · limit"))
+
+        vm.loadLogins()?.join(); runCurrent()
+
+        assertEquals(PinnedLogin("mac", "work"), vm.state.value.pinned)
+        // Review w16-4: where Control runs now, and that it is stopped there.
+        assertEquals("mac", vm.state.value.current?.hostAlias)
+        assertEquals("Login: Paused · limit", vm.state.value.accountNote)
+        assertEquals("2 need you · Login: Paused · limit", controlSubtitle("2 need you", vm.state.value))
+        // `can_choose` absent reads as true; false makes the rows read-only.
+        assertFalse(vm.state.value.loginReadOnly)
+        fake.view = fake.view.copy(canChoose = false)
+        vm.loadLogins()?.join(); runCurrent()
+        assertTrue(vm.state.value.loginReadOnly)
+        vm.detach()
+    }
+
+    /** Review w16-5: the hub moves a Control whose host is down to a chosen login, so the picker needs a row only. */
+    @Test
+    fun the_login_picker_is_offered_for_a_control_whose_host_is_down() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = false, blocked = "host_down", session = SessionRow(id = 5, hostAlias = "pine"), host = "mac"))
+        val vm = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), fake, fake, backgroundScope, canWrite = true, pollMs = 100)
+        vm.attach(); runCurrent()
+
+        assertNull(vm.state.value.sessionId)
+        assertFalse(vm.state.value.canRestart)
+        assertTrue(vm.state.value.canChooseLogin)
+        // Review w03-6: the host the session is on, not Control's home.
+        assertEquals("pine", vm.state.value.sessionHost)
+
+        val none = FakeControl(OperatorStatus(ready = false, blocked = "absent"))
+        val idle = ControlViewModel(ControlFleet(CONTROL_TOOLS + HubCapabilities.OPERATOR_LOGIN), none, none, backgroundScope, canWrite = true, pollMs = 100)
+        idle.attach(); runCurrent()
+        assertFalse(idle.state.value.canChooseLogin)
+        vm.detach(); idle.detach()
+    }
+
+    /** Review w03-3: Control moved to another host (from the desktop): its old row is killed and leaves the list. */
+    @Test
+    fun a_control_session_that_leaves_the_fleets_list_is_read_again() = runTest {
+        val fake = FakeControl(OperatorStatus(ready = true, session = SessionRow(id = 5)))
+        val fleet = ControlFleet(CONTROL_TOOLS)
+        val vm = ControlViewModel(fleet, fake, fake, backgroundScope, canWrite = true, pollMs = 100_000)
+        vm.attach(); runCurrent()
+        // Not listed yet at a cold start: not a kill.
+        val cold = fake.statusReads
+        fleet.sessions.value = listOf(SessionRow(id = 5), SessionRow(id = 6))
+        runCurrent()
+        assertEquals(cold, fake.statusReads)
+
+        fake.status = OperatorStatus(ready = true, session = SessionRow(id = 9, hostAlias = "pine"))
+        fleet.sessions.value = listOf(SessionRow(id = 6))
+        runCurrent()
+
+        assertTrue(fake.statusReads > cold)
+        assertEquals(9L, vm.state.value.sessionId)
         vm.detach()
     }
 

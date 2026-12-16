@@ -23,7 +23,7 @@ class HubDeadlinesTest {
     private val hubLifecycle = setOf(
         "usage_report", "propose_host_placement", "update_admin", "add_host", "probe_host",
         "check_host", "provision_hosts", "routines", "autofix", "add_account",
-        "recreate_session", "new_bg_session", "ensure_operator",
+        "recreate_session", "new_bg_session", "ensure_operator", "operator_login",
         "kill_session", "safe_kill_session", "restart_session",
         "spawn_review", "repair_session", "move_session", "resolve_move", "broadcast_prompt",
         "session_transcript", "session_conversation", "session_summary_since",
