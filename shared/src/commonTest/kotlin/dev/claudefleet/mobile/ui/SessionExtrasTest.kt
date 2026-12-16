@@ -222,15 +222,42 @@ class SessionExtrasTest {
         runCurrent()
 
         vm.show()
+        // Read at once, then after 1 s; the screen did not change, so the
+        // next read waits twice as long (perf MB-10): 3 s, then 7 s.
         advanceTimeBy(2_500)
+        assertEquals(2, extras.calls.count { it == "capture 9" })
+        advanceTimeBy(1_000)
+        assertEquals(3, extras.calls.count { it == "capture 9" })
+        advanceTimeBy(3_000)
+        assertEquals(3, extras.calls.count { it == "capture 9" })
+        advanceTimeBy(1_000)
         val whileShown = extras.calls.count { it == "capture 9" }
-        assertEquals(3, whileShown)
+        assertEquals(4, whileShown)
 
         vm.hide()
         advanceTimeBy(5_000)
         assertEquals(whileShown, extras.calls.count { it == "capture 9" })
         // What was read and typed stays for when the tab comes back.
         assertEquals("$ ", vm.state.value.screen)
+    }
+
+    @Test
+    fun a_key_puts_an_idle_shell_back_on_the_fast_read() = runTest {
+        val fleet = ExtrasFleet(listOf(PARENT, shell(9, "hosts-polish-sh1")), SHELLS)
+        val extras = Extras(fleet)
+        val vm = SessionExtrasViewModel(7, fleet, extras, backgroundScope, canWrite = true, pollMs = 1_000)
+        runCurrent()
+        vm.show()
+        advanceTimeBy(7_500) // reads at 0, 1, 3 and 7 s: the next waits 8 s
+        assertEquals(4, extras.calls.count { it == "capture 9" })
+        vm.press(TerminalKey.entries.first { it.key != null }).join()
+        val afterKey = extras.calls.count { it == "capture 9" }
+        // The key's own read, then the poll every second again, not in 8 s.
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertTrue(extras.calls.count { it == "capture 9" } > afterKey)
+        advanceTimeBy(2_000)
+        assertTrue(extras.calls.count { it == "capture 9" } >= afterKey + 2)
     }
 
     // --- archive ---

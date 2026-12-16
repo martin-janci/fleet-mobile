@@ -28,6 +28,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -1888,7 +1889,16 @@ private fun FleetRoute(
                     val todayState by today.state.collectAsState()
                     val bulkState by bulk.state.collectAsState()
                     val hits = rememberSearchHits(state.filters.query, state.searchOpen, ticketsState.available, repository, textSearch)
-                    val sessionsHandlers = SessionsHandlers(
+                    // Remembered: a fresh set on every emission gave every
+                    // visible row a new onClick, so no row ever skipped a
+                    // recomposition (perf MB-5). The search answer is read
+                    // through `latestHits` so the set need not follow it.
+                    val latestHits by rememberUpdatedState(hits)
+                    val canWrite = credentials.canWrite
+                    val ticketsAvailable = ticketsState.available
+                    val todayAvailable = todayState.available
+                    val missionsAvailable = missionsState.available
+                    val sessionsHandlers = remember(sessions, nav, bulk, tickets, today, container, canWrite, ticketsAvailable, todayAvailable, missionsAvailable) { SessionsHandlers(
                         onOpenSession = nav::open,
                         onToggleNeedsAttention = sessions::toggleNeedsAttentionOnly,
                         onRefresh = { sessions.refresh() },
@@ -1914,10 +1924,10 @@ private fun FleetRoute(
                         onSetShowArchived = sessions::setShowArchived,
                         // `new_session` is not a readonly tool: a readonly
                         // pairing is not offered a form the hub would refuse.
-                        onNewSession = if (credentials.canWrite) ({ nav.newSession() }) else null,
-                        onOpenTickets = if (ticketsState.available) ({ tickets.open() }) else null,
-                        onOpenToday = if (todayState.available) ({ today.open() }) else null,
-                        onOpenMissions = if (missionsState.available) ({ nav.openMissions() }) else null,
+                        onNewSession = if (canWrite) ({ nav.newSession() }) else null,
+                        onOpenTickets = if (ticketsAvailable) ({ tickets.open() }) else null,
+                        onOpenToday = if (todayAvailable) ({ today.open() }) else null,
+                        onOpenMissions = if (missionsAvailable) ({ nav.openMissions() }) else null,
                         onToggleSelect = bulk::toggle,
                         onClearSelection = bulk::clear,
                         onStartSelect = bulk::start,
@@ -1927,20 +1937,23 @@ private fun FleetRoute(
                         onSearchHost = { nav.showSessionsFor(it) },
                         onSearchProject = { nav.newSessionIn(it) },
                         onSearchTicket = { q -> tickets.open(); tickets.onQuery(q); tickets.search() },
-                        onSearchFound = { openSearchHit(it, hits.query, nav, container) },
-                    )
+                        onSearchFound = { openSearchHit(it, latestHits.query, nav, container) },
+                    ) }
+                    val bulkHandlers = remember(bulk) {
+                        BulkHandlers(
+                            onSelectAll = bulk::selectAll,
+                            onRetry = { bulk.retry(it) },
+                            onRetryAll = { bulk.retryFailed() },
+                            onArchive = { bulk.archive(); Unit },
+                        )
+                    }
                     // The Sessions tab (redesign 14.3).
                     SessionsTab(
                         state = state,
                         handlers = sessionsHandlers,
                         bulk = bulkState,
                         hits = hits,
-                        bulkHandlers = BulkHandlers(
-                            onSelectAll = bulk::selectAll,
-                            onRetry = { bulk.retry(it) },
-                            onRetryAll = { bulk.retryFailed() },
-                            onArchive = { bulk.archive(); Unit },
-                        ),
+                        bulkHandlers = bulkHandlers,
                         hub = hubLabel(credentials.hub),
                     )
                     SessionsSheets(state, sessions, ticketsState, tickets, nav, repository)

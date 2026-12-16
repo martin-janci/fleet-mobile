@@ -855,9 +855,41 @@ fun SessionScreen(
                     // `atBottom` above is derived from measurement, so it only
                     // means anything where there is measurement, and the test that
                     // checks it has to run on a device — see `ConversationScrollTest`.
+                    // Remembered, with the draft read through `latestDraft`:
+                    // built fresh, each typed character gave every visible
+                    // turn a new footer and every card a new chat host, so
+                    // the whole conversation recomposed per keystroke (perf MB-7).
+                    val latestDraft by rememberUpdatedState(state.draft)
+                    val latestDraftChange by rememberUpdatedState(onDraftChange)
+                    val latestRetry by rememberUpdatedState(onRetry)
+                    val chatHost = remember(chat, progress, state.nowSeconds) {
+                        chat.copyWith(progress = progress, nowSeconds = state.nowSeconds)
+                    }
+                    val canFill = !state.readOnly && state.session != null
+                    val composerFill: ((String) -> Unit)? = remember(canFill) {
+                        if (canFill) {
+                            { text: String -> latestDraftChange(appendToDraft(latestDraft, text)) }
+                        } else {
+                            null
+                        }
+                    }
+                    val forkName = forkWorktreeName(state.session?.displayName ?: "session")
+                    val replies = remember(turns, truncated, state.canRewind, canFill, forkName, onRewind, onFork) {
+                        ReplyHost(
+                            turns = turns,
+                            truncated = truncated,
+                            supported = state.canRewind,
+                            canQuote = canFill,
+                            forkName = forkName,
+                            onQuote = { quoted -> latestDraftChange(quoted + latestDraft) },
+                            onRewind = onRewind,
+                            onRetry = { anchor, prompt -> scrollToNewest(); latestRetry(anchor, prompt) },
+                            onFork = onFork,
+                        )
+                    }
                     CompositionLocalProvider(
                         LocalToolDetails provides toolDetails,
-                        LocalChatHost provides chat.copyWith(progress = progress, nowSeconds = state.nowSeconds),
+                        LocalChatHost provides chatHost,
                         LocalFleetNoteOpen provides control?.formContext,
                         LocalFindQuery provides if (findOpen) findQuery else "",
                         // A tool spins only while the session works and the
@@ -866,11 +898,7 @@ fun SessionScreen(
                         LocalToolsLive provides (state.session?.claudeStatus == "working" && state.streaming),
                         // A reply's cards (RichCards.kt) act by filling the
                         // composer, after what is typed, never by sending.
-                        LocalComposerFill provides if (!state.readOnly && state.session != null) {
-                            { text: String -> onDraftChange(appendToDraft(state.draft, text)) }
-                        } else {
-                            null
-                        },
+                        LocalComposerFill provides composerFill,
                     ) {
                         LazyColumn(
                             state = listState,
@@ -885,17 +913,7 @@ fun SessionScreen(
                                 working = state.session?.claudeStatus == "working" && state.streaming,
                                 // An earlier conversation is history: none of its cards act.
                                 cardsLive = state.viewing == null,
-                                replies = ReplyHost(
-                                    turns = turns,
-                                    truncated = truncated,
-                                    supported = state.canRewind,
-                                    canQuote = !state.readOnly && state.session != null,
-                                    forkName = forkWorktreeName(state.session?.displayName ?: "session"),
-                                    onQuote = { quoted -> onDraftChange(quoted + state.draft) },
-                                    onRewind = onRewind,
-                                    onRetry = { anchor, prompt -> scrollToNewest(); onRetry(anchor, prompt) },
-                                    onFork = onFork,
-                                ),
+                                replies = replies,
                             )
                             // After the oldest turn, so drawn above it.
                             if (truncated) {

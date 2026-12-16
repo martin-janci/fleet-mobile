@@ -55,6 +55,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -63,6 +64,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Holds the hub's event stream open while the app is away, and posts a
@@ -203,8 +205,15 @@ class NeedsYouService : Service() {
                 }
             }
         }
-        launch { watchRoutines(HubClient(http, credentials.hub, credentials.token), container) }
-        launch { watchMissions(HubClient(http, credentials.hub, credentials.token), container) }
+        // Asked again when the stream says a run or a piece of work changed,
+        // and on a slow safety tick otherwise: a look every minute was 2,880
+        // calls a day for lists that almost never change (perf MB-9).
+        val runSignal = Channel<Unit>(Channel.CONFLATED)
+        val workSignal = Channel<Unit>(Channel.CONFLATED)
+        launch { fleet.routineRunChanges.collect { runSignal.trySend(Unit) } }
+        launch { fleet.workChanges.collect { workSignal.trySend(Unit) } }
+        launch { watchRoutines(HubClient(http, credentials.hub, credentials.token), container, runSignal) }
+        launch { watchMissions(HubClient(http, credentials.hub, credentials.token), container, workSignal) }
         // Quiet hours end at no event of their own: look each minute whether
         // what they held still waits, and say it once (review w11-12).
         launch {
@@ -408,14 +417,14 @@ class NeedsYouService : Service() {
 
     /**
      * The matrix's Routine failed row (review r19, R19-5): the hub's event
-     * stream carries sessions, not routine runs, so ask `routines { failing }`
-     * every [ROUTINE_POLL_MS]. What it saw is kept on the phone
+     * stream signals a changed run (`run:changed`) but not which, so ask
+     * `routines { failing }` on that signal, or every [ROUTINE_POLL_MS]. What it saw is kept on the phone
      * ([RoutineFailedWatch]), so a run that failed while the service was down
      * is news when it comes back; only the first look ever is the baseline. A
      * hub that answers with an error (an older hub, a token without routines)
      * is asked again less often.
      */
-    private suspend fun watchRoutines(client: HubClient, container: AppContainer) {
+    private suspend fun watchRoutines(client: HubClient, container: AppContainer, changed: Channel<Unit>) {
         val watch = RoutineFailedWatch(container.prefs)
         while (true) {
             val failing = try {
@@ -431,18 +440,30 @@ class NeedsYouService : Service() {
                 for (id in watch.resolved) manager(this).cancel(TAG_ROUTINE, ROUTINE_BASE + (id % 100_000).toInt())
                 if (!AppVisibility.foreground && container.prefs.notifyAllows(ROUTINE_FAILED_REASON)) alerts.forEach(::postRoutine)
             }
-            delay(if (failing != null) ROUTINE_POLL_MS else ROUTINE_RETRY_MS)
+            if (failing != null) waitForChange(changed) else delay(ROUTINE_RETRY_MS)
+        }
+    }
+
+    /**
+     * Until the stream signals a change, or [ROUTINE_POLL_MS] at most (a hub
+     * older than the `run` frames sends none); then a short pause, so a burst
+     * of frames is one look.
+     */
+    private suspend fun waitForChange(changed: Channel<Unit>) {
+        if (withTimeoutOrNull(ROUTINE_POLL_MS) { changed.receive() } != null) {
+            delay(ROUTINE_SETTLE_MS)
+            changed.tryReceive()
         }
     }
 
     /**
      * A mission that waits on a person (gap plan G5.7): the event stream
-     * carries sessions, not missions, so ask `work { missions }` every
-     * [ROUTINE_POLL_MS], as for routines, and kept on the phone as they are
+     * signals changed work but not which, so ask `work { missions }` on that
+     * signal or every [ROUTINE_POLL_MS], as for routines, and kept on the phone as they are
      * ([MissionWaitWatch]); a hub that answers with an error (no missions, a
      * token without work) is asked again less often.
      */
-    private suspend fun watchMissions(client: HubClient, container: AppContainer) {
+    private suspend fun watchMissions(client: HubClient, container: AppContainer, changed: Channel<Unit>) {
         val watch = MissionWaitWatch(container.prefs)
         while (true) {
             val missions = try {
@@ -459,7 +480,7 @@ class NeedsYouService : Service() {
                 for (id in resolved) manager(this).cancel(TAG_MISSION, MISSION_BASE + (id % 100_000).toInt())
                 if (!AppVisibility.foreground && container.prefs.notifyAllows(MISSION_WAITING_REASON)) alerts.forEach(::postMission)
             }
-            delay(if (missions != null) ROUTINE_POLL_MS else ROUTINE_RETRY_MS)
+            if (missions != null) waitForChange(changed) else delay(ROUTINE_RETRY_MS)
         }
     }
 
@@ -601,7 +622,9 @@ class NeedsYouService : Service() {
         private const val QUIET_LOOK_MS = 60_000L
         private const val ROUTINE_BASE = 200_000
         private const val MISSION_BASE = 300_000
-        private const val ROUTINE_POLL_MS = 60_000L
+        /** The safety tick behind the stream's `run` and `work` signals. */
+        private const val ROUTINE_POLL_MS = 5 * 60_000L
+        private const val ROUTINE_SETTLE_MS = 2_000L
         private const val ROUTINE_RETRY_MS = 5 * 60_000L
         private const val GROUP = "needs_you"
         private const val SEEN = "seen"
