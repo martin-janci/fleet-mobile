@@ -55,6 +55,7 @@ import dev.claudefleet.mobile.ui.theme.OrbitTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,6 +64,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /*
  * A session's Terminals tab on the New bar (redesign 14.14, the
@@ -206,6 +208,9 @@ class SessionExtrasViewModel(
     private val local = MutableStateFlow(Local())
     private var poll: Job? = null
 
+    /** A read outside the poll (a key, a selection): the poll's back-off starts over. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
     val state: StateFlow<TerminalsUiState> = combine(local, fleet.sessions, fleet.capabilities, fleet.status) { l, rows, caps, status ->
         val parent = rows.firstOrNull { it.id == sessionId }
         val terminals = terminalsOf(parent, rows)
@@ -235,14 +240,25 @@ class SessionExtrasViewModel(
         return local.value.selected?.takeIf { id -> terminals.any { it.id == id } } ?: terminals.firstOrNull()?.id
     }
 
-    /** The tab is showing: read the selected shell now and every [pollMs] while it shows. */
+    /**
+     * The tab is showing: read the selected shell now and every [pollMs] while
+     * its screen changes. A screen that read the same twice is read half as
+     * often each time, up to [IDLE_POLL_MAX_MS]: an idle shell cost a 200-line
+     * capture every 2 s for as long as the tab showed (perf MB-10). A key, a
+     * selection or a new shell puts it back on [pollMs] at once.
+     */
     fun show() {
         poll?.cancel()
         poll = scope.launch {
+            var wait = pollMs
             while (true) {
                 // Offline or stopped: skip the read rather than fail it (review r16).
-                if (fleet.status.value is ConnectionStatus.Connected) capture()
-                delay(pollMs)
+                val changed = fleet.status.value is ConnectionStatus.Connected && capture(fromPoll = true)
+                wait = if (changed) pollMs else (wait * 2).coerceAtMost(maxOf(pollMs, IDLE_POLL_MAX_MS))
+                if (withTimeoutOrNull(wait) { wake.receive() } != null) {
+                    wait = pollMs
+                    delay(pollMs)
+                }
             }
         }
     }
@@ -378,10 +394,14 @@ class SessionExtrasViewModel(
         }
     }
 
-    private suspend fun capture() {
+    /** Read the selected shell (and the one beside it); true when a screen changed. */
+    private suspend fun capture(fromPoll: Boolean = false): Boolean {
+        if (!fromPoll) wake.trySend(Unit)
+        var changed = false
         for (id in listOfNotNull(current(), pairedNow())) {
             try {
                 val text = actions.capture(id, CAPTURE_LINES)
+                if (local.value.screens[id] != text) changed = true
                 local.update { it.copy(screens = it.screens + (id to text)) }
             } catch (e: CancellationException) {
                 throw e
@@ -389,6 +409,7 @@ class SessionExtrasViewModel(
                 // A missed read is retried by the next tick; the screen keeps its last capture.
             }
         }
+        return changed
     }
 
     private suspend fun guarded(block: suspend () -> Unit) {
@@ -403,6 +424,8 @@ class SessionExtrasViewModel(
 
     companion object {
         const val TERMINAL_POLL_MS = 2_000L
+        /** The slowest an unchanged screen is read while the tab shows. */
+        const val IDLE_POLL_MAX_MS = 10_000L
         const val AFTER_INPUT_MS = 300L
         const val CAPTURE_LINES = 200
         const val HISTORY_MAX = 50

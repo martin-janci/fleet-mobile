@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -469,6 +470,12 @@ class SessionsViewModel(
         scope.launch {
             while (isActive) {
                 delay(30_000)
+                // Stopped (the app in the background) the fleet is Offline:
+                // the clock waits for it to come back rather than re-assemble
+                // every 30 s for a screen nobody sees (perf MB-17).
+                if (fleet.status.value !is ConnectionStatus.Connected) {
+                    fleet.status.first { it is ConnectionStatus.Connected }
+                }
                 now.value = clock()
             }
         }

@@ -117,9 +117,10 @@ fun OrbitMarkLoader(
         MarkMotion.Halo -> 2_000
     }
     val clock = if (motion == MarkMotion.Still || pull != null || frozen) null else rememberLoaderClock(period)
-    val t = clock?.phase ?: 0f
-    val alpha = clock?.alpha ?: 1f
     Canvas(modifier.size(size).semantics { contentDescription = motion.description }) {
+        // Read in the draw block: a frame redraws, it does not recompose.
+        val t = clock?.phase ?: 0f
+        val alpha = clock?.alpha ?: 1f
         val k = this.size.minDimension / Mark.GRID
         scale(k, pivot = Offset.Zero) {
             drawRoundRect(ink, size = Size(Mark.GRID, Mark.GRID), cornerRadius = CornerRadius(24f), alpha = alpha)
@@ -306,8 +307,8 @@ fun Radar(blips: List<RadarBlip>, modifier: Modifier = Modifier, size: Dp = 200.
     // Once the scan is over the dish stands still with every blip lit, and
     // runs no animation at all (r13 P19).
     val clock = if (sweeping) rememberLoaderClock(2_400) else null
-    val fade = clock?.alpha ?: 1f
     Canvas(modifier.size(size).semantics { contentDescription = if (sweeping) "Looking for hosts" else "Hosts found" }) {
+        val fade = clock?.alpha ?: 1f
         val c = center
         val radius = this.size.minDimension / 2f
         drawCircle(accent, radius - 1f, c, alpha = 0.35f * fade, style = Stroke(1.5f))

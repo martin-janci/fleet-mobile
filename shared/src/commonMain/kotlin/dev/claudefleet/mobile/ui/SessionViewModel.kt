@@ -835,13 +835,23 @@ class SessionViewModel(
      */
     private var queued: Generation? = null
 
+    /**
+     * This screen's row, found once per frame and passed on only when it
+     * changed: every collector below used to scan the whole fleet list on
+     * every frame of every other session, and [state] re-assembled for each
+     * one only to drop an equal result (perf MB-15).
+     */
+    private val myRow: StateFlow<SessionRow?> =
+        fleet.sessions.map { rows -> rows.firstOrNull { it.id == sessionId } }
+            .distinctUntilChanged()
+            .stateIn(scope, SharingStarted.Eagerly, row())
+
     val state: StateFlow<SessionUiState> =
         // `combine` has no six-flow overload; `probe` and `now` are folded
         // into one `Pair` first rather than nesting a second `.stateIn` or
         // hand-rolling a sixth `combine`, so there is still exactly one
         // downstream collector to reason about.
-        combine(fleet.sessions, fleet.status, fleet.hubVersion, local, combine(probe, now, fleet.access, fleet.hosts, fleet.loadLimits, ::Ticks)) { rows, status, version, l, t ->
-            val row = rows.firstOrNull { it.id == sessionId }
+        combine(myRow, fleet.status, fleet.hubVersion, local, combine(probe, now, fleet.access, fleet.hosts, fleet.loadLimits, ::Ticks)) { row, status, version, l, t ->
             assemble(row, status, version, l, t.probed, t.nowSeconds, t.access).withHostTrouble(row, t.hosts, t.nowSeconds, t.limits)
         }.stateIn(
             scope,
@@ -855,7 +865,7 @@ class SessionViewModel(
         // (not idle) or no suggestion — so the next turn's offer shows even
         // when it happens to read the same.
         scope.launch {
-            fleet.sessions.map { rows -> rows.firstOrNull { it.id == sessionId }?.offeredSuggestion("") }
+            myRow.map { it?.offeredSuggestion("") }
                 .distinctUntilChanged()
                 .collect { now ->
                     local.update { l -> if (l.spentSuggestion != null && l.spentSuggestion != now) l.copy(spentSuggestion = null) else l }
@@ -952,8 +962,8 @@ class SessionViewModel(
         // drive it: a watcher looking must not clear what the owner has not
         // seen, which the hub refuses anyway.
         scope.launch {
-            fleet.sessions
-                .map { rows -> rows.firstOrNull { it.id == sessionId }?.takeIf { it.isUnread }?.lastStopAt }
+            myRow
+                .map { it?.takeIf { r -> r.isUnread }?.lastStopAt }
                 .distinctUntilChanged()
                 .filter { it != null }
                 .collect { touchViewed() }
@@ -965,6 +975,12 @@ class SessionViewModel(
         scope.launch {
             while (isActive) {
                 delay(30_000)
+                // Stopped (the app in the background) the fleet is Offline:
+                // the clock waits for it to come back rather than re-assemble
+                // every 30 s for a screen nobody sees (perf MB-17).
+                if (fleet.status.value !is ConnectionStatus.Connected) {
+                    fleet.status.first { it is ConnectionStatus.Connected }
+                }
                 now.value = clock()
             }
         }
@@ -1047,8 +1063,7 @@ class SessionViewModel(
         // only while the row shows that very question: once the row moves to
         // anything else — answered, another dialog — the hold is over.
         scope.launch {
-            fleet.sessions.collect { rows ->
-                val now = rows.firstOrNull { it.id == sessionId }
+            myRow.collect { now ->
                 local.update {
                     val gone = it.goneQuestion
                     if (gone != null && (now == null || questionKey(now) != gone)) it.copy(goneQuestion = null) else it
@@ -1063,8 +1078,8 @@ class SessionViewModel(
         // open ([loadConversations]): a re-listed row has no id until its next
         // frame, and on an idle session that frame is the `/clear` itself.
         scope.launch {
-            fleet.sessions
-                .map { rows -> rows.firstOrNull { it.id == sessionId }?.claudeSessionId }
+            myRow
+                .map { it?.claudeSessionId }
                 .filterNotNull()
                 .distinctUntilChanged()
                 .collect { id ->

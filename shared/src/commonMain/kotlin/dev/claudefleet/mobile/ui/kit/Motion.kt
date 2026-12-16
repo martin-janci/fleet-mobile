@@ -9,6 +9,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,24 +75,37 @@ fun reducedMotion(): Boolean = LocalReducedMotion.current ?: systemReducedMotion
  * One loader's clock: a phase from 0 to 1 every [periodMs], and the alpha to
  * draw it at. With reduced motion the phase stays at 0 (the still pose) and
  * the alpha does the manual's 2.4 s fade instead.
+ *
+ * [phase] and [alpha] read the animation's state when they are read: read
+ * them inside the `Canvas` draw block, so each frame invalidates the drawing
+ * only. Read in composition, the loader recomposed at display rate for as
+ * long as it showed (perf MB-13).
  */
-class LoaderClock(val phase: Float, val alpha: Float, val reduced: Boolean)
+@Stable
+class LoaderClock internal constructor(
+    private val phaseState: State<Float>,
+    private val alphaState: State<Float>,
+    val reduced: Boolean,
+) {
+    val phase: Float get() = if (reduced) 0f else phaseState.value
+    val alpha: Float get() = alphaState.value
+}
 
 @Composable
 fun rememberLoaderClock(periodMs: Int, easing: Easing = LinearEasing): LoaderClock {
     val reduced = reducedMotion()
     val transition = rememberInfiniteTransition(label = "loader")
-    val phase by transition.animateFloat(
+    val phase = transition.animateFloat(
         initialValue = 0f,
         targetValue = if (reduced) 0f else 1f,
         animationSpec = infiniteRepeatable(tween(periodMs, easing = easing), RepeatMode.Restart),
         label = "phase",
     )
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = 1f,
         targetValue = if (reduced) 0.55f else 1f,
         animationSpec = infiniteRepeatable(tween((OrbitMotion.reducedFadeMs / 2).toInt()), RepeatMode.Reverse),
         label = "fade",
     )
-    return LoaderClock(phase = if (reduced) 0f else phase, alpha = alpha, reduced = reduced)
+    return remember(phase, alpha, reduced) { LoaderClock(phase, alpha, reduced) }
 }

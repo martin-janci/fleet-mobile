@@ -272,7 +272,10 @@ class FleetRepository(
         if (tickets.isEmpty()) return
         val fresh = tickets.associateBy { it.id }
         _tickets.update { cached ->
-            cached.map { fresh[it.id] ?: it } + tickets.filter { t -> cached.none { it.id == t.id } }
+            // One set of known ids, not a scan of the cache per new ticket
+            // (thousands x hundreds per page; perf MB-11).
+            val known = cached.mapTo(HashSet()) { it.id }
+            cached.map { fresh[it.id] ?: it } + tickets.filter { it.id !in known }
         }
     }
 
