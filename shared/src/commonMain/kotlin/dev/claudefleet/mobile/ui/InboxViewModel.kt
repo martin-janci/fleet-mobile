@@ -1,5 +1,7 @@
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.data.ConnectionStatus
+import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.data.SessionActions
 import dev.claudefleet.mobile.model.AccountLimit
 import dev.claudefleet.mobile.model.Headroom
@@ -19,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -31,6 +34,34 @@ import kotlinx.coroutines.launch
  * Switch account's two taps, Wait), so the Inbox answers nothing the session
  * would not.
  */
+
+/**
+ * The row a notification's Retry judges, read after the tap (review w39-1).
+ * The repository keeps its last rows through `stop()`, so a tap that brings
+ * the app back would otherwise judge the snapshot from before it went to the
+ * background: a row still `working` there sends nothing, and one already
+ * `failed` there may send an old prompt into a session the desktop has since
+ * retried. This waits for the stream and re-lists; null when that read
+ * failed or the session is gone.
+ */
+suspend fun freshRowAfterTap(fleet: FleetState, sessionId: Long): SessionRow? {
+    fleet.status.first { it is ConnectionStatus.Connected }
+    try {
+        fleet.refresh()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        return null
+    }
+    return fleet.sessions.value.firstOrNull { it.id == sessionId }
+}
+
+/** What the session screen says when a notification's Retry sent nothing: [row] is the fresh read, null when there was none. */
+fun retryTapSentNothing(row: SessionRow?): Friendly = if (row == null) {
+    Friendly("Nothing was sent", "The session could not be read again, so its last prompt was not sent. Retry from the Inbox once the fleet loads.", isError = false)
+} else {
+    Friendly("Nothing was sent", "This session is not failed any more, so its last prompt was not sent again.", isError = false)
+}
 
 /** The calls the Inbox's rows make: the session screen's own, nothing else. */
 interface InboxActions {
@@ -245,8 +276,15 @@ class InboxViewModel(
     fun confirmSwitch(row: SessionRow, switchAvailable: Boolean): Job? {
         val target = _state.value.switchTargets[row.id] ?: return null
         if (!inboxRowActions(row, mayWrite(), switchAvailable, null, level(row)).switchAccount) return null
-        return press(row.id) {
-            actions.restartUnder(row.id, target.profile ?: "")
+        // A restart is a write: a lost answer says it may have gone through (review w39-2).
+        return press(row.id, write = true) {
+            try {
+                actions.restartUnder(row.id, target.profile ?: "")
+            } catch (e: Throwable) {
+                // It may have restarted: no second restart from the same proposal.
+                if (e !is CancellationException && mayHaveRun(e)) _state.update { it.copy(switchTargets = it.switchTargets - row.id) }
+                throw e
+            }
             _state.update { it.copy(switchTargets = it.switchTargets - row.id) }
             "Resumed under ${loginLabel(target, accountName)}."
         }

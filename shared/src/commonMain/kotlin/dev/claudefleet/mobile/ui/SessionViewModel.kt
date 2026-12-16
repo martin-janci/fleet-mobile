@@ -1183,6 +1183,11 @@ class SessionViewModel(
         }
     }
 
+    /** Put [note] on the banner: a line about this session from outside the screen (review w39-1). */
+    fun showNote(note: Friendly) {
+        local.update { it.copy(error = note) }
+    }
+
     /**
      * Clear the banner. See [SessionsViewModel.dismissError]; here it is a send
      * or a read that failed, rather than a refresh.
@@ -2151,9 +2156,17 @@ class SessionViewModel(
     /** Switch account, second tap: restart the session under the proposed login, resuming its conversation. */
     fun confirmSwitch(accountName: (String) -> String? = { null }): Job {
         val target = local.value.switchTarget
-        return runManagedThen({ target != null && canRestartNow() && fleet.capabilities.value.switchAccount }) {
+        return runManagedThen({ target != null && canRestartNow() && fleet.capabilities.value.switchAccount }, write = true) {
             val t = target ?: return@runManagedThen null
-            actions.restartUnder(sessionId, t.profile ?: "")
+            try {
+                actions.restartUnder(sessionId, t.profile ?: "")
+            } catch (e: Throwable) {
+                // The restart may have happened: a second tap must not restart
+                // it again, so the proposal goes and a new one starts from a
+                // fresh read (review w39-2).
+                if (e !is CancellationException && mayHaveRun(e)) local.update { it.copy(switchTarget = null) }
+                throw e
+            }
             local.update { it.copy(switchTarget = null, limitNotice = "Resumed under ${loginLabel(t, accountName)}.") }
             null
         }
@@ -2541,7 +2554,7 @@ class SessionViewModel(
      * A read clears only its own `readError` (review w34-1), and a reconnect
      * an action failure that never left the phone (review w98-6).
      */
-    private fun runManagedThen(guard: () -> Boolean, call: suspend () -> Friendly?): Job = scope.launch {
+    private fun runManagedThen(guard: () -> Boolean, write: Boolean = false, call: suspend () -> Friendly?): Job = scope.launch {
         val l = local.value
         if (!guard()) return@launch
         if (!connected() || !idle(l.sending, l.answering, l.busy)) {
@@ -2559,7 +2572,8 @@ class SessionViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            local.update { it.copy(error = friendly(t)) }
+            // A [write] whose outcome is unknown says so, rather than that it failed (review w39-2).
+            local.update { it.copy(error = if (write) friendlyWrite(t) else friendly(t)) }
         } finally {
             local.update { it.copy(busy = false) }
         }

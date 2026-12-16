@@ -269,6 +269,8 @@ import dev.claudefleet.mobile.ui.filesLine
 import dev.claudefleet.mobile.ui.moreFooter
 import dev.claudefleet.mobile.ui.moreSubtitle
 import dev.claudefleet.mobile.ui.inboxRows
+import dev.claudefleet.mobile.ui.freshRowAfterTap
+import dev.claudefleet.mobile.ui.retryTapSentNothing
 import dev.claudefleet.mobile.ui.proposedRows
 import dev.claudefleet.mobile.ui.pausedRows
 import dev.claudefleet.mobile.ui.runningRows
@@ -587,6 +589,24 @@ class AppContainer(
 
     fun requestConversationFind(sessionId: Long, query: String) {
         _conversationFind.value = sessionId to query
+    }
+
+    /**
+     * A line for a session's screen from outside it (a notification's Retry
+     * that sent nothing, review w39-1), taken by that screen exactly once.
+     */
+    private val _sessionNote = MutableStateFlow<Pair<Long, dev.claudefleet.mobile.ui.Friendly>?>(null)
+    val sessionNote: StateFlow<Pair<Long, dev.claudefleet.mobile.ui.Friendly>?> = _sessionNote.asStateFlow()
+
+    fun noteForSession(sessionId: Long, note: dev.claudefleet.mobile.ui.Friendly) {
+        _sessionNote.value = sessionId to note
+    }
+
+    /** [sessionId]'s pending note, once; then null. */
+    fun consumeSessionNote(sessionId: Long): dev.claudefleet.mobile.ui.Friendly? {
+        var taken: dev.claudefleet.mobile.ui.Friendly? = null
+        _sessionNote.update { if (it?.first == sessionId) { taken = it.second; null } else it }
+        return taken
     }
 
     /** [sessionId]'s pending Find query, once; then null. */
@@ -1545,6 +1565,12 @@ private fun FleetRoute(
     LaunchedEffect(reviewRequestsVm, reviewAsksLive, reviewAsksServed) {
         if (reviewAsksLive && reviewAsksServed) reviewRequestsVm.refresh()
     }
+    // An agent's action waiting for an answer is an Inbox row and counts on
+    // its badge (agents step 5), and no frame says one arrived: read on every
+    // connect, as the review asks are, not only when the Inbox shows (review w39-5).
+    LaunchedEffect(agentActionsVm, reviewAsksLive, agentActionsState.available) {
+        if (reviewAsksLive) agentActionsVm.refresh()
+    }
     val missionsState by missions.state.collectAsState()
     // The Inbox rows' inline answers (G5.4): the session screen's own calls.
     // Here, not under the Inbox, so a Not waiting outlives a tab switch.
@@ -1672,8 +1698,11 @@ private fun FleetRoute(
     LaunchedEffect(retryRequest) {
         if (retryRequest != null) {
             container.consumeRetrySession()?.let { id ->
-                val row = withTimeoutOrNull(RETRY_WAIT_MS) { repository.sessions.first { rows -> rows.any { it.id == id } }.first { it.id == id } }
-                row?.let { inboxActions.retry(it, repository.capabilities.value.switchAccount) }
+                // Judged on a read made after the tap, never on the rows kept
+                // from before the app went to the background (review w39-1).
+                val row = withTimeoutOrNull(RETRY_WAIT_MS) { freshRowAfterTap(repository, id) }
+                val sent = row?.let { inboxActions.retry(it, repository.capabilities.value.switchAccount) }
+                if (sent == null) container.noteForSession(id, retryTapSentNothing(row))
             }
         }
     }
@@ -2286,8 +2315,6 @@ private fun FleetRoute(
                     val proposedList = remember(all, access, inboxState.setAside) { proposedRows(all, access, inboxState.setAside) }
                     // A mission that waits on a person is an Inbox row (G5.4): read the missions when the Inbox shows.
                     LaunchedEffect(missionsState.available) { if (missionsState.available) missions.refresh() }
-                    // So is an agent's action waiting for an answer (agents step 5).
-                    LaunchedEffect(agentActionsState.available) { agentActionsVm.refresh() }
                     // Whether Pause all holds an approved action (review w52-4): read once while one waits.
                     val actionsWait = agentActionsState.pending.isNotEmpty()
                     LaunchedEffect(actionsWait, automationState.available) {
@@ -3622,6 +3649,11 @@ private fun SessionRoute(
             findOnOpen = it
             selectTab(SessionTab.Conversation)
         }
+    }
+    // A line left for this screen from outside it (a notification's Retry that sent nothing).
+    val sessionNote by container.sessionNote.collectAsState()
+    LaunchedEffect(sessionNote, sessionId) {
+        container.consumeSessionNote(sessionId)?.let(vm::showNote)
     }
     // Back closes an open diff, commit or file in the Files tab before it
     // leaves the session; composed after `App`'s handler, so asked first.
