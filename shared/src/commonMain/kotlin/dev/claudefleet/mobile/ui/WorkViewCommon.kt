@@ -44,6 +44,10 @@ internal fun Throwable.isConflict(): Boolean = this is HubError.Tool && code == 
 internal fun friendlyWorkWrite(t: Throwable): Friendly =
     if (t.isConflict()) {
         Friendly("Changed on another device", (t as HubError.Tool).message, isError = true, details = explain(t))
+    } else if (mayHaveRun(t)) {
+        // The answer was lost, not the write: it may have happened, so the
+        // person checks before doing it again (reviews w29-8, w39-4).
+        friendlyWork(t).copy(title = "May have gone through", body = "The hub may have done it anyway. Check before you try it again.")
     } else {
         friendlyWork(t)
     }
