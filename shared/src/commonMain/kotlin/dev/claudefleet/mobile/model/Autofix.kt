@@ -18,7 +18,7 @@ data class AutofixFinding(
     @SerialName("host_alias") val hostAlias: String? = null,
     /** blocking | degraded | info */
     val severity: String = "",
-    /** open | verifying | apply_failed | dismissed | cleared */
+    /** open | verifying | apply_failed | dismissed | cleared | retired */
     val state: String = "",
     @SerialName("first_seen_at") val firstSeenAt: Long = 0,
     @SerialName("last_seen_at") val lastSeenAt: Long = 0,
@@ -52,6 +52,15 @@ data class AutofixFinding(
 
     /** Its fix ran and the hub has not re-checked yet. */
     val verifying: Boolean get() = state == "verifying"
+
+    /**
+     * No longer checked: its host or session is gone, or the check was
+     * turned off. An apply can answer it; the list never holds it.
+     */
+    val retired: Boolean get() = state == "retired"
+
+    /** Still in the list: open, verifying, apply_failed or dismissed (not cleared or retired). */
+    val live: Boolean get() = state == "open" || verifying || failed || dismissed
 }
 
 /** What a finding's fix does. */

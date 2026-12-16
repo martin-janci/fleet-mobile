@@ -4,9 +4,12 @@ import dev.claudefleet.mobile.data.AutofixActions
 import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.model.AutofixFinding
 import dev.claudefleet.mobile.model.AutofixFindings
+import dev.claudefleet.mobile.net.HubError
+import dev.claudefleet.mobile.utcOffsetSeconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -80,12 +83,24 @@ class AutofixViewModel(
         )
     }.stateIn(scope, SharingStarted.Eagerly, AutofixUiState())
 
+    /** Re-reads the list while the sheet is up, as the desktop polls (review r17-7). */
+    private var poll: Job? = null
+
     fun open(): Job = scope.launch {
         local.update { it.copy(open = true, notice = null, error = null) }
+        poll?.cancel()
+        poll = scope.launch {
+            while (true) {
+                delay(POLL_MS)
+                if (local.value.open && local.value.busy == null) read()
+            }
+        }
         read()
     }
 
     fun close() {
+        poll?.cancel()
+        poll = null
         local.update { it.copy(open = false, notice = null) }
     }
 
@@ -102,7 +117,13 @@ class AutofixViewModel(
         local.update { it.copy(busy = null, loaded = true, list = list, notice = scanNotice(list.findings)) }
     }
 
-    /** Fix: the hub runs the fix and re-checks; the row takes its answer. */
+    /**
+     * Fix: the hub runs the fix and re-checks; the row takes its answer. A
+     * failed or still-checking row says so itself, so the notice does not say
+     * it again (review r17-11). Anything but cleared is read again at once: the
+     * answer may be a new episode of the problem (r17-3), and the hub's next
+     * pass may already have moved it on (r17-7).
+     */
     fun apply(finding: AutofixFinding): Job = act("${finding.id}:apply", state.value.canApply && finding.fix != null) {
         val row = actions.apply(finding.id)
         val name = findingTitle(finding)
@@ -110,10 +131,12 @@ class AutofixViewModel(
             row,
             when {
                 row.cleared -> "Fixed: $name."
-                row.failed -> "The fix did not work: " + (row.lastError ?: name)
-                else -> "Fix applied to $name — checking that it worked."
+                row.retired -> "No longer checked: $name. Its host or session is gone, or the check is off."
+                else -> null
             },
+            asked = finding.id,
         )
+        if (!row.cleared) read()
     }
 
     /** Later: hidden for a day. */
@@ -131,19 +154,26 @@ class AutofixViewModel(
             throw e
         } catch (t: Throwable) {
             local.update { it.copy(busy = null, error = friendly(t)) }
+            // Refused (r17-1: nothing ran, the row stays as it was) or the row
+            // moved on meanwhile (r17-8): the list is read again.
+            if (t is HubError.Tool && (t.code == "E_INVALID" || t.code == "E_NOTFOUND")) read()
         }
     }
 
-    /** The row as the hub answered it: still live, or moved to the fixed list. */
-    private fun keep(row: AutofixFinding, notice: String) {
+    /**
+     * The row as the hub answered it for [asked]: still live, moved to the
+     * fixed list, or gone. The answer may be another row (a new episode of
+     * the same problem, whose old row the hub retired), so both ids go
+     * (review r17-3). Only a cleared row a fix ran on is fixed; a retired one
+     * was not (r17-10).
+     */
+    private fun keep(row: AutofixFinding, notice: String?, asked: Long = row.id) {
         local.update { l ->
-            val rest = l.list.findings.filter { it.id != row.id }
-            val list = if (row.cleared) {
-                l.list.copy(findings = rest, fixed = listOf(row) + l.list.fixed.filter { it.id != row.id })
-            } else {
-                l.list.copy(findings = (rest + row).sortedWith(compareBy({ it.firstSeenAt }, { it.id })))
-            }
-            l.copy(busy = null, list = list, notice = notice)
+            val other = { f: AutofixFinding -> f.id != row.id && f.id != asked }
+            val rest = l.list.findings.filter(other)
+            val findings = if (row.live) (rest + row).sortedWith(compareBy({ it.firstSeenAt }, { it.id })) else rest
+            val fixed = if (row.cleared && row.attempts > 0) listOf(row) + l.list.fixed.filter(other) else l.list.fixed
+            l.copy(busy = null, list = l.list.copy(findings = findings, fixed = fixed), notice = notice)
         }
     }
 
@@ -162,6 +192,9 @@ class AutofixViewModel(
 
     private companion object {
         const val SCAN = "scan"
+
+        /** The hub's own pass is once a minute: polling faster shows nothing new. */
+        const val POLL_MS = 60_000L
     }
 }
 
@@ -243,13 +276,72 @@ fun subjectWords(subject: String): String {
     }
 }
 
-/** The state of a finding in a few words, for the row's status line; null while it is simply open. */
-fun findingStateWords(f: AutofixFinding): String? = when {
-    f.verifying -> "Fix applied — checking that it worked…"
-    f.failed -> f.lastError?.takeIf { it.isNotBlank() }?.let { "The fix did not work: $it" } ?: "The fix did not work."
-    f.dismissed -> "Hidden until later."
-    f.cleared -> "Resolved."
-    else -> null
+/** How long the hub re-checks a fix before it calls it failed: claude-fleet's `AUTOFIX_VERIFY_SECS`. */
+const val AUTOFIX_VERIFY_SECS = 600L
+
+private const val COULD_NOT_CHECK = "could not check: "
+
+/**
+ * The state of a finding in a few words, for the row's status line; null
+ * while it is simply open. A verifying row past its first minute already had
+ * its own re-check, so it says fleet still sees the problem and until when it
+ * looks (review r17-6). An open row with a note is not a fresh finding: a
+ * fix ran and nobody could check it, or the last try did not run (r17-2).
+ */
+fun findingStateWords(
+    f: AutofixFinding,
+    nowSeconds: Long,
+    utcOffset: (Long) -> Int = ::utcOffsetSeconds,
+): String? {
+    val err = f.lastError?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        f.verifying -> {
+            val at = f.lastAttemptAt
+            when {
+                at == null -> "Fix applied — checking that it worked…"
+                nowSeconds - at < FIX_RUNNING_SECS -> "Fix running — checking that it worked…"
+                else -> {
+                    val until = at + AUTOFIX_VERIFY_SECS
+                    "The fix ran, but fleet still sees the problem. It checks again until ${clockLabel(until, utcOffset(until))}."
+                }
+            }
+        }
+        f.failed -> err?.let { "The fix did not work: $it" } ?: "The fix did not work."
+        f.state == "open" && err != null -> when {
+            err.startsWith(COULD_NOT_CHECK) -> "A fix ran, but fleet could not check that it worked: ${err.removePrefix(COULD_NOT_CHECK)}"
+            f.attempts > 0 -> "A fix ran, but fleet could not confirm it: $err"
+            else -> "The last try did not run: $err"
+        }
+        f.dismissed -> "Hidden until later."
+        f.cleared -> "Resolved."
+        f.retired -> "No longer checked."
+        else -> null
+    }
+}
+
+/** Whether the row's status line is a warning: a failed fix, or an open row with a note. */
+fun findingStateWarns(f: AutofixFinding): Boolean = f.failed || (f.state == "open" && !f.lastError.isNullOrBlank())
+
+/** The AI's answer words in stuck.ai's evidence (review r17-12), as a person reads them. */
+private val AI_STEP_WORDS = mapOf(
+    "enter" to "press Enter",
+    "recreate" to "restart Claude Code",
+    "wait" to "wait, it is recovering",
+    "needs_person" to "a person has to answer",
+)
+private val AI_STEP = Regex("^(the AI's suggested step[^:]*: )([a-z_]+)$")
+
+/** One "What fleet saw" line, with any raw AI answer word put in words; other lines pass through. */
+fun evidenceWords(line: String): String {
+    val m = AI_STEP.matchEntire(line) ?: return line
+    val words = AI_STEP_WORDS[m.groupValues[2]] ?: return line
+    return m.groupValues[1] + words
+}
+
+/** The listed session a `session:<id>` finding is about, for its Open session button; null otherwise. */
+fun autofixSession(f: AutofixFinding, sessions: List<dev.claudefleet.mobile.model.SessionRow>): Long? {
+    val id = f.subject.takeIf { it.startsWith("session:") }?.substringAfter(':')?.toLongOrNull() ?: return null
+    return id.takeIf { sessions.any { s -> s.id == id } }
 }
 
 /**
@@ -289,4 +381,6 @@ fun fixLabel(f: AutofixFinding): String = if (f.failed) "Try again…" else "Fix
  * off until its re-check, as the hub refuses a second apply that soon.
  */
 fun fixRunning(f: AutofixFinding, nowSeconds: Long): Boolean =
-    f.verifying && f.lastAttemptAt != null && nowSeconds - f.lastAttemptAt < 60
+    f.verifying && f.lastAttemptAt != null && nowSeconds - f.lastAttemptAt < FIX_RUNNING_SECS
+
+private const val FIX_RUNNING_SECS = 60L

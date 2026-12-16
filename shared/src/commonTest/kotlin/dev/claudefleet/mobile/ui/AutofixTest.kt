@@ -15,12 +15,14 @@ import dev.claudefleet.mobile.net.json
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private class AutofixFleet(caps: HubCapabilities) : FleetState {
@@ -54,8 +56,13 @@ private class FakeAutofixActions : AutofixActions {
     var canApply = true
     var answer: (AutofixFinding) -> AutofixFinding = { it.copy(state = "cleared", attempts = it.attempts + 1) }
     var refuse = false
+    var refusal: HubError = HubError.Tool("E_FORBIDDEN", "only a trusted device with full access can apply or dismiss a fix")
 
-    private fun answerList() = AutofixFindings(listOf(HOOKS, LOGIN), listOf(DONE), canApply)
+    /** The hub's rows: an apply's answer stands in the next list, as on a real hub. */
+    var rows = listOf(HOOKS, LOGIN)
+    var fixed = listOf(DONE)
+
+    private fun answerList() = AutofixFindings(rows, fixed, canApply)
 
     override suspend fun list(): AutofixFindings = answerList().also { calls += "list" }
 
@@ -63,8 +70,10 @@ private class FakeAutofixActions : AutofixActions {
 
     override suspend fun apply(id: Long): AutofixFinding {
         calls += "apply $id"
-        if (refuse) throw HubError.Tool("E_FORBIDDEN", "only a trusted device with full access can apply or dismiss a fix")
-        return answer(listOf(HOOKS, LOGIN).first { it.id == id })
+        if (refuse) throw refusal
+        val row = answer(rows.first { it.id == id })
+        rows = rows.filter { it.id != id && it.id != row.id } + listOfNotNull(row.takeIf { it.live })
+        return row
     }
 
     override suspend fun dismiss(id: Long): AutofixFinding {
@@ -171,7 +180,98 @@ class AutofixTest {
         val row = vm.state.value.problems.single()
         assertEquals("apply_failed", row.state)
         assertEquals("Try again…", fixLabel(row))
-        assertEquals("The fix did not work: ssh timed out", findingStateWords(row))
+        assertEquals("The fix did not work: ssh timed out", findingStateWords(row, 1000))
+        // Review r17-11: the row says why; the notice does not say it again.
+        assertNull(vm.state.value.notice)
+    }
+
+    /** Review r17-1: a refusal (nothing ran) is an error; the row stays as it was and the list is read again. */
+    @Test
+    fun a_refused_fix_keeps_the_row_and_reads_the_list_again() = runTest {
+        val actions = FakeAutofixActions().apply {
+            refuse = true
+            refusal = HubError.Tool("E_INVALID", "that session moved on since its screen was read; nothing was sent")
+        }
+        val vm = opened(actions = actions)
+        vm.apply(HOOKS)
+        runCurrent()
+        assertNotNull(vm.state.value.error)
+        assertNull(vm.state.value.notice)
+        assertEquals(listOf("list", "apply 1", "list"), actions.calls)
+        assertEquals(listOf(1L), vm.state.value.problems.map { it.id })
+        assertEquals("open", vm.state.value.problems.single().state)
+    }
+
+    /** Review r17-3: the answer is a new episode of the problem; the old row goes, one row stays. */
+    @Test
+    fun an_answer_for_a_new_episode_replaces_the_old_row() = runTest {
+        val actions = FakeAutofixActions().apply { answer = { it.copy(id = 9, state = "verifying") } }
+        val vm = opened(actions = actions)
+        vm.apply(HOOKS)
+        runCurrent()
+        assertEquals(listOf(9L), vm.state.value.problems.map { it.id })
+        assertEquals(listOf(3L), vm.state.value.fixed.map { it.id })
+    }
+
+    /** Review r17-10: a retired answer drops the row and is not listed as fixed. */
+    @Test
+    fun a_retired_answer_drops_the_row_and_is_not_fixed() = runTest {
+        val actions = FakeAutofixActions().apply { answer = { it.copy(state = "retired", attempts = 1) } }
+        val vm = opened(actions = actions)
+        vm.apply(HOOKS)
+        runCurrent()
+        assertTrue(vm.state.value.problems.isEmpty())
+        assertEquals(listOf(3L), vm.state.value.fixed.map { it.id })
+        assertTrue(vm.state.value.notice!!.startsWith("No longer checked: The agent on mercury is behind."))
+    }
+
+    /** Review r17-7 (r08-3): while the sheet is up, the list is read again every minute. */
+    @Test
+    fun the_open_sheet_reads_again_every_minute() = runTest {
+        val actions = FakeAutofixActions().apply { answer = { it.copy(state = "verifying", attempts = 1, lastAttemptAt = 500) } }
+        val vm = opened(actions = actions)
+        vm.apply(HOOKS)
+        runCurrent()
+        assertEquals("verifying", vm.state.value.problems.single().state)
+        // The hub's pass confirms the fix.
+        actions.rows = listOf(LOGIN)
+        actions.fixed = listOf(HOOKS.copy(state = "cleared", attempts = 1), DONE)
+        advanceTimeBy(60_001)
+        runCurrent()
+        assertTrue(vm.state.value.problems.isEmpty())
+        assertEquals(listOf(1L, 3L), vm.state.value.fixed.map { it.id })
+        val reads = actions.calls.count { it == "list" }
+        vm.close()
+        advanceTimeBy(180_000)
+        runCurrent()
+        assertEquals(reads, actions.calls.count { it == "list" })
+    }
+
+    /** Review r17-2, r17-6, r17-12: what an open row with a note, a verifying row and the AI's answer say. */
+    @Test
+    fun the_state_and_evidence_words() {
+        val utc = { _: Long -> 0 }
+        assertEquals(
+            "A fix ran, but fleet could not check that it worked: mercury is unreachable",
+            findingStateWords(HOOKS.copy(attempts = 1, lastError = "could not check: mercury is unreachable"), 1000, utc),
+        )
+        assertEquals(
+            "The last try did not run: that session moved on; nothing was sent",
+            findingStateWords(HOOKS.copy(lastError = "that session moved on; nothing was sent"), 1000, utc),
+        )
+        assertTrue(findingStateWarns(HOOKS.copy(lastError = "x")))
+        assertNull(findingStateWords(HOOKS, 1000, utc))
+        val v = HOOKS.copy(state = "verifying", attempts = 1, lastAttemptAt = 3600)
+        assertEquals("Fix running — checking that it worked…", findingStateWords(v, 3610, utc))
+        assertEquals("The fix ran, but fleet still sees the problem. It checks again until 01:10.", findingStateWords(v, 3700, utc))
+        assertEquals("No longer checked.", findingStateWords(HOOKS.copy(state = "retired"), 1000, utc))
+        assertEquals("the AI's suggested step (83% sure): a person has to answer", evidenceWords("the AI's suggested step (83% sure): needs_person"))
+        assertEquals("the AI's suggested step: restart Claude Code", evidenceWords("the AI's suggested step: recreate"))
+        assertEquals("the screen asks for a login", evidenceWords("the screen asks for a login"))
+        val sessions = listOf(SessionRow(id = 12, tmuxName = "s12", hostAlias = "mercury"))
+        assertEquals(12L, autofixSession(LOGIN, sessions))
+        assertNull(autofixSession(LOGIN, emptyList()))
+        assertNull(autofixSession(HOOKS, sessions))
     }
 
     @Test
