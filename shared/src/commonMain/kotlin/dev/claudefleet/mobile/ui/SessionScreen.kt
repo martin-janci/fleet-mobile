@@ -3527,14 +3527,16 @@ private fun QuickReplyChip(
         val hold by rememberUpdatedState(onLongClick)
         val on by rememberUpdatedState(enabled)
         Box(
-            modifier = Modifier.matchParentSize().pointerInput(interaction) {
+            // Keyed on whether there is a hold: without one the gesture gets no
+            // `onLongPress`, so a slow tap still taps (review w10-5).
+            modifier = Modifier.matchParentSize().pointerInput(interaction, onLongClick != null) {
                 detectTapGestures(
                     onPress = { at ->
                         val press = PressInteraction.Press(at)
                         interaction.emit(press)
                         interaction.emit(if (tryAwaitRelease()) PressInteraction.Release(press) else PressInteraction.Cancel(press))
                     },
-                    onLongPress = { hold?.invoke() },
+                    onLongPress = if (onLongClick != null) ({ hold?.invoke() }) else null,
                     onTap = { if (on) tap() },
                 )
             },

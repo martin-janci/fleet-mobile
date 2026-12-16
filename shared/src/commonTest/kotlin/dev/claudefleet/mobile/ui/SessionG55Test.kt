@@ -215,6 +215,8 @@ class SessionG55Test {
         assertEquals(9 to 0, parseClock("9"))
         assertEquals(9 to 30, parseClock(" 09:30 "))
         assertEquals(21 to 5, parseClock("21.05"))
+        // Review w10-4: the number pad has no ":" on iOS.
+        assertEquals(9 to 30, parseClock("0930"))
         assertNull(parseClock("24:00"))
         assertNull(parseClock("9:7"))
         assertNull(parseClock("soon"))

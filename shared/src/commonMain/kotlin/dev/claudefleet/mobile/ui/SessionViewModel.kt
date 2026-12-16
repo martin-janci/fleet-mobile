@@ -1689,7 +1689,18 @@ class SessionViewModel(
                     it.copy(
                         sending = false,
                         pending = null,
-                        notSent = NotSent(text, failure, clientMsgId, unknown, seen = if (unknown) promptCount(it.conversation, text) else -1),
+                        // A baseline only from a conversation a read has filled: an
+                        // empty one that was never read counts 0, and the first
+                        // read's older copy of the words then reads as a landing
+                        // (review w10-2). Unknown (-1) keeps the card until Retry.
+                        notSent = NotSent(
+                            text, failure, clientMsgId, unknown,
+                            seen = if (unknown && (it.conversation.turns.isNotEmpty() || it.silent || (it.loaded && it.readError == null))) {
+                                promptCount(it.conversation, text)
+                            } else {
+                                -1
+                            },
+                        ),
                     )
                 }
                 // Read the conversation again, so whether it landed is there to see.

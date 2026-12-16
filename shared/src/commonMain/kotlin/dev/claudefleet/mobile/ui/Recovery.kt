@@ -60,11 +60,20 @@ data class NotSent(
     val seen: Int = -1,
 )
 
+/**
+ * Whether [turn] was opened by [typed] (trimmed), as a person typed it. For a
+ * paired phone that is not trusted the hub types the words under its
+ * untrusted-input line, and the transcript returns the prompt with it: the
+ * line is not part of what was typed (review w10-1).
+ */
+private fun opens(turn: dev.claudefleet.mobile.model.ConvTurn, typed: String): Boolean =
+    turn.prompt?.let { dev.claudefleet.mobile.model.withoutUntrustedMarker(it).trim() == typed } == true
+
 /** The turns of [conversation] opened by [text], as a person typed it. */
 fun promptCount(conversation: dev.claudefleet.mobile.model.Conversation, text: String): Int {
     val t = text.trim()
     if (t.isEmpty()) return 0
-    return conversation.turns.count { it.prompt?.trim() == t }
+    return conversation.turns.count { opens(it, t) }
 }
 
 /** [notSent] is a may-have-run card that [conversation] shows went through (review w92-1). */
@@ -77,6 +86,9 @@ fun landedAfterAll(notSent: NotSent?, conversation: dev.claudefleet.mobile.model
  * were there before the send, so they join [NotSent.seen] and are not read as
  * a landing (review w98-2). The older turns are the ones before [held]'s first
  * prompt, found in [wider] by its `prompt_uuid` (else its words and time).
+ * [held]'s turns before that one carry no prompt (the tail-cut first turn), so
+ * they added nothing to [NotSent.seen]; in [wider] they come back with theirs
+ * and are counted here too (review w10-3).
  */
 fun rebasedForWiderWindow(
     notSent: NotSent?,
@@ -91,7 +103,7 @@ fun rebasedForWiderWindow(
         if (first.promptUuid != null) it.promptUuid == first.promptUuid else it.prompt == first.prompt && it.at == first.at
     }
     val extra = if (w >= k && k >= 0) {
-        wider.turns.subList(0, w - k).count { it.prompt?.trim() == t }
+        wider.turns.subList(0, w).count { opens(it, t) }
     } else {
         (promptCount(wider, t) - promptCount(held, t)).coerceAtLeast(0)
     }

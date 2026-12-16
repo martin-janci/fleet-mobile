@@ -1170,6 +1170,7 @@ class HubClientTest {
         client.resumeWork("PAY-9", hostAlias = "hetzner")
         client.resumeWork("PAY-9")
         client.startWork("PAY-9", hostAlias = "pine", planFirst = "Plan first.")
+        client.startWork("PAY-9", hostAlias = "pine", withBrief = false)
 
         val (start, startDefault, resume, resumeDefault) = sent
         val planned = sent[4]
@@ -1182,6 +1183,8 @@ class HubClientTest {
         assertFalse("plan_first" in start)
         assertEquals("Plan first.", planned["plan_first"]!!.jsonPrimitive.content)
         assertEquals(true, planned["with_brief"]!!.jsonPrimitive.content.toBoolean())
+        // Review w10-6: Plan first on a hub without `plan_first` asks for no brief.
+        assertFalse("with_brief" in sent[5])
         assertEquals("last", resume["mode"]!!.jsonPrimitive.content)
         assertEquals("hetzner", resume["host_alias"]!!.jsonPrimitive.content)
         assertFalse("host_alias" in resumeDefault)
