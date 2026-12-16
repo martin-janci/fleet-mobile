@@ -3698,6 +3698,7 @@ private fun SessionRoute(
         onEdit = { vm.edit(it.name, it.tags) },
         onStartBackground = { name, prompt, options -> vm.startBackground(name, prompt, options) },
         onSendCommand = { vm.sendCommand(it) },
+        onSendLine = { line, accepted -> vm.sendLine(line, accepted) },
         onRelaunchWith = { model, effort -> vm.relaunchWith(model, effort) },
         quickReplies = chips,
         // The list is the hub owner's: only a device that may write the

@@ -77,7 +77,17 @@ class DraftMemory(private val prefs: Prefs? = null) {
             unsent[sessionId] = notSent
             while (unsent.size > MAX_SESSIONS) unsent.remove(unsent.keys.first())
         }
+        _unsentChanged.tryEmit(sessionId)
     }
+
+    private val _unsentChanged = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+
+    /**
+     * The sessions whose Not sent card [keepNotSent] changed, so a screen
+     * already open takes up a card that a send from an earlier visit wrote
+     * when it failed after the screen was rebuilt (review w38-3).
+     */
+    val unsentChanged: SharedFlow<Long> = _unsentChanged
 
     private val _filled = MutableSharedFlow<Long>(extraBufferCapacity = 8)
 

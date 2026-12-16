@@ -932,6 +932,15 @@ class SessionViewModel(
         scope.launch {
             local.map { it.notSent }.distinctUntilChanged().collect { drafts.keepNotSent(sessionId, it) }
         }
+        // And one a send from an earlier visit kept when it failed after this
+        // screen was built: shown here, so the next failure here does not
+        // write over a card nobody saw (review w38-3).
+        scope.launch {
+            drafts.unsentChanged.filter { it == sessionId }.collect {
+                val stored = drafts.recallNotSent(sessionId) ?: return@collect
+                local.update { l -> if (l.notSent == null) l.copy(notSent = stored) else l }
+            }
+        }
         // A draft filled from outside the box while it is open (a lesson's prompt).
         scope.launch {
             drafts.filled.filter { it == sessionId }.collect { local.update { l -> l.copy(draft = drafts.recall(sessionId)) } }
@@ -1499,6 +1508,10 @@ class SessionViewModel(
 
     private suspend fun queueDraft(text: String) {
         val body = text.trim()
+        // The waiting rows with these words already, as last read: a read
+        // after a lost answer counts only a row that is not one of them as
+        // this prompt landing (review w32-4).
+        val alreadyWaiting = local.value.queued.filter { q -> withoutUntrustedMarker(q.body).trim() == body }.map { it.id }.toSet()
         local.update { it.copy(sending = true, error = null, pending = body, draft = "") }
         // One id per prompt, kept while its outcome is unknown: the same
         // words sent again go under it, and the hub answers what the first
@@ -1534,7 +1547,10 @@ class SessionViewModel(
             val unknown = mayHaveRun(t)
             queueUnknown = if (unknown && sendId != null) body to sendId else null
             val queued = if (unknown) orNullUnlessCancelled { actions.queuedPrompts(sessionId) }?.filter { q -> q.waiting } else null
-            if (queued != null && queued.any { q -> withoutUntrustedMarker(q.body).trim() == body.trim() }) {
+            if (queued != null && queued.any { q -> q.id !in alreadyWaiting && withoutUntrustedMarker(q.body).trim() == body.trim() }) {
+                // Landed: the same words later are a new prompt under a new
+                // id, never a replay of this one's answer (review w32-4).
+                queueUnknown = null
                 quickReplies.remember(body)
                 local.update { it.copy(sending = false, pending = null, queued = queued) }
                 return
@@ -1567,7 +1583,37 @@ class SessionViewModel(
     fun sendCommand(text: String): Job = scope.launch {
         val current = local.value
         if (!canWriteNow(current) || row() == null) return@launch
-        deliver(text, clearDraft = false)
+        deliverCommand(text)
+    }
+
+    /**
+     * A line typed in the full-screen agent (redesign 14.21): sent as a
+     * command, never into a question on the pane, and [onAccepted] only once
+     * the hub took it, so the field keeps a line that did not go out (review
+     * w38-5).
+     */
+    fun sendLine(text: String, onAccepted: () -> Unit): Job = scope.launch {
+        val current = local.value
+        if (!canWriteNow(current) || row() == null || blockedNow()) return@launch
+        if (deliverCommand(text) == null) onAccepted()
+    }
+
+    /**
+     * The last command or chip whose answer was lost: its words, its
+     * `client_msg_id`, and when. The same words again within the hub's replay
+     * window go out under that id, so a repeat tap after a lost answer is
+     * replayed rather than typed twice (review w38-4), as [queueDraft] and
+     * Send later already do.
+     */
+    private var commandUnknown: Triple<String, String, Long>? = null
+
+    /** [deliver] for a command, a chip or a full-screen line; null when the hub took it, else the failure. */
+    private suspend fun deliverCommand(text: String): Throwable? {
+        val now = clock()
+        val id = commandUnknown?.takeIf { it.first == text && now - it.third <= SEND_LATER_RETRY_SECS }?.second ?: newPromptSendId(now)
+        val failed = deliver(text, clearDraft = false, clientMsgId = id)
+        commandUnknown = if (failed != null && mayHaveRun(failed)) Triple(text, id, commandUnknown?.takeIf { it.second == id }?.third ?: now) else null
+        return failed
     }
 
     /**
@@ -1649,7 +1695,7 @@ class SessionViewModel(
         clearDraft: Boolean,
         keep: Boolean = keepNotSent && clearDraft,
         clientMsgId: String = newPromptSendId(clock()),
-    ) {
+    ): Throwable? {
         // Out of the box at once and shown as pending: the box is free and the
         // prompt is visibly on its way, rather than both frozen until the hub
         // answers. A failure puts it back.
@@ -1667,7 +1713,11 @@ class SessionViewModel(
                 // Written here too, not only by this screen's collector: the
                 // screen may be gone, or go before its collector runs.
                 if (keep) {
-                    drafts.keepNotSent(sessionId, NotSent(text, friendlyWrite(t), clientMsgId, mayHaveRun(t)))
+                    // With the same baseline as the card below: the screen may
+                    // be gone, and a reopened one must still clear it when a
+                    // read shows the prompt landed (review w38-2).
+                    val unknown = mayHaveRun(t)
+                    drafts.keepNotSent(sessionId, NotSent(text, friendlyWrite(t), clientMsgId, unknown, seen = baseline(local.value, text, unknown)))
                 } else if (clearDraft && !scope.isActive && drafts.recall(sessionId).isEmpty()) {
                     drafts.keep(sessionId, text)
                 }
@@ -1679,6 +1729,7 @@ class SessionViewModel(
             // What was sent lands in the current conversation: show that one.
             local.update { it.copy(sending = false, pending = null, viewing = null, earlier = null, spentSuggestion = spent ?: it.spentSuggestion) }
             requestRead(first = false)
+            return null
         } catch (e: CancellationException) {
             local.update { it.copy(sending = false, pending = null, draft = if (clearDraft && it.draft.isEmpty()) text else it.draft) }
             throw e
@@ -1694,18 +1745,7 @@ class SessionViewModel(
                     it.copy(
                         sending = false,
                         pending = null,
-                        // A baseline only from a conversation a read has filled: an
-                        // empty one that was never read counts 0, and the first
-                        // read's older copy of the words then reads as a landing
-                        // (review w10-2). Unknown (-1) keeps the card until Retry.
-                        notSent = NotSent(
-                            text, failure, clientMsgId, unknown,
-                            seen = if (unknown && (it.conversation.turns.isNotEmpty() || it.silent || (it.loaded && it.readError == null))) {
-                                promptCount(it.conversation, text)
-                            } else {
-                                -1
-                            },
-                        ),
+                        notSent = NotSent(text, failure, clientMsgId, unknown, seen = baseline(it, text, unknown)),
                     )
                 }
                 // Read the conversation again, so whether it landed is there to see.
@@ -1717,7 +1757,7 @@ class SessionViewModel(
                     } catch (_: Throwable) {
                     }
                 }
-                return
+                return t
             }
             local.update {
                 it.copy(
@@ -1729,8 +1769,20 @@ class SessionViewModel(
                     sendError = failure,
                 )
             }
+            return t
         }
     }
+
+    /**
+     * [NotSent.seen] for a send of [text] that failed with [l] on screen. A
+     * baseline only from a conversation a read has filled: an empty one that
+     * was never read counts 0, and the first read's older copy of the words
+     * then reads as a landing (review w10-2). Unknown (-1) keeps the card
+     * until Retry. One rule for the card on screen and the one kept for a
+     * screen that is gone (review w38-2).
+     */
+    private fun baseline(l: Local, text: String, unknown: Boolean): Int =
+        if (unknown && (l.conversation.turns.isNotEmpty() || l.silent || (l.loaded && l.readError == null))) promptCount(l.conversation, text) else -1
 
     /**
      * Run [call] in [callScope], so leaving the screen does not abort it, and
@@ -2732,13 +2784,21 @@ class SessionViewModel(
                 // window — and `appending` folds a narrower one the same way,
                 // since it is still a tail whose head overlaps what is held.
                 val since = drawnTurnSeq
+                // Stamped from the row as it was BEFORE the hub read the
+                // transcript (review w38-1): the read holds at least that
+                // much. The row comes over `/events` and the answer over
+                // `/mcp` after the hub's own read, so a turn that ends during
+                // the fetch can land its row first; stamped after, the next
+                // read asked from that turn on and its half-written answer
+                // stayed held until another turn ended. Stamped before, the
+                // next read asks one turn wider and replaces it, and the row
+                // frame that arrived mid-fetch still differs from the stamp,
+                // so it triggers that read.
+                val stampSeq = row()?.turnSeq
+                val stampStatus = row()?.claudeStatus
                 val fresh = actions.conversation(sessionId, sinceTurn = since)
-                // Stamped from the row as it is NOW, inside the lock and
-                // before the apply: the read reflects whatever the hub had
-                // when it answered, and a turn that completes after this
-                // point must still trigger the next read.
-                drawnTurnSeq = row()?.turnSeq
-                drawnStatus = row()?.claudeStatus
+                drawnTurnSeq = stampSeq
+                drawnStatus = stampStatus
                 local.update { current ->
                     val appended = current.conversation.appending(fresh, narrowed = since != null)
                     // The same "did the tail move" signal `SessionScreen`'s

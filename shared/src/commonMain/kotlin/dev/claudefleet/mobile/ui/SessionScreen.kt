@@ -237,6 +237,8 @@ fun SessionScreen(
     /** ⋮ Background agent…'s Start ([SessionViewModel.startBackground]). */
     onStartBackground: (String, String, BackgroundOptions) -> Unit = { _, _, _ -> },
     onSendCommand: (String) -> Unit,
+    /** A full-screen agent line, and what to run once the hub took it ([SessionViewModel.sendLine]). */
+    onSendLine: (String, () -> Unit) -> Unit = { text, _ -> onSendCommand(text) },
     /** A model / effort pick that relaunches the session ([SessionViewModel.relaunchWith]). */
     onRelaunchWith: (model: String?, effort: String?) -> Unit = { _, _ -> },
     /** The chip row's own content — the fleet's list, see `ui/QuickReplies.kt`. */
@@ -1261,9 +1263,10 @@ fun SessionScreen(
                         is AgentPress.Key -> onPaneKey(press.key)
                     }
                 },
-                onSendLine = onSendCommand,
+                onSendLine = onSendLine,
                 onCapture = onShowTerminal,
                 onExit = { onFull(SessionFull.None) },
+                onDismissError = onDismissError,
             )
         }
     }

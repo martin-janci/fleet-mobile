@@ -1596,6 +1596,40 @@ class SessionViewModelTest {
         )
     }
 
+    /**
+     * Review w38-1: a turn that ends while a read is in flight (its row frame
+     * beating the read's answer) is read again from before it, so its last
+     * answer replaces the half-written one rather than waiting for another turn.
+     */
+    @Test
+    fun a_turn_that_ends_during_a_read_is_read_again_from_before_it() = runTest {
+        val actions = FakeActions()
+        actions.answer = Conversation(listOf(turn("t1", "do it")))
+        val fleet = FakeFleetState(listOf(row(status = "working", turnSeq = 4)))
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope)
+        vm.load().join()
+        assertEquals(listOf<Long?>(null), actions.cursors)
+
+        // The next read starts with the row at 4; turn 6 ends while the hub reads.
+        fleet.sessions.value = listOf(row(status = "working", turnSeq = 5))
+        actions.onReadStart = {
+            actions.onReadStart = null
+            fleet.sessions.value = listOf(row(status = "working", turnSeq = 6))
+            fleet.sessionChanges.tryEmit(ID)
+        }
+        fleet.sessionChanges.tryEmit(ID)
+        pastDebounce()
+        runCurrent()
+        pastDebounce()
+        runCurrent()
+
+        assertEquals(
+            listOf<Long?>(null, 4, 5),
+            actions.cursors,
+            "the read after is since the row the in-flight read started from, not since the turn that ended during it",
+        )
+    }
+
     /** w10-3: Esc ends a turn without moving `turn_seq`; the row leaving `working` is the cue to read its end. */
     @Test
     fun a_row_that_stops_working_without_a_new_turn_is_read_once_more() = runTest {
@@ -4493,6 +4527,44 @@ class SessionViewModelTest {
         assertEquals("", again.state.value.draft)
     }
 
+    /**
+     * Reviews w38-2, w38-3: a send that fails after the person left and came
+     * back shows its card on the screen that is open now, and a read that
+     * shows the prompt landed after all clears it there too.
+     */
+    @Test
+    fun a_send_from_the_last_visit_that_fails_now_shows_here_and_clears_when_it_landed() = runTest {
+        val drafts = DraftMemory()
+        val actions = FakeActions()
+        actions.answer = Conversation(listOf(turn("t1", "hello")))
+        val screen = CoroutineScope(backgroundScope.coroutineContext + Job())
+        val first = SessionViewModel(ID, FakeFleetState(), actions, screen, keepNotSent = true, drafts = drafts, callScope = backgroundScope)
+        first.load().join()
+        val gate = CompletableDeferred<Unit>()
+        actions.sendGate = gate
+        first.onDraftChange("ship it")
+        first.send()
+        runCurrent()
+        screen.cancel()
+
+        val again = SessionViewModel(ID, FakeFleetState(), actions, backgroundScope, keepNotSent = true, drafts = drafts, callScope = backgroundScope)
+        runCurrent()
+        assertNull(again.state.value.notSent, "still on its way")
+
+        actions.sendFails = HubError.Transport(IllegalStateException("connection reset"))
+        gate.complete(Unit)
+        runCurrent()
+        val card = assertNotNull(again.state.value.notSent, "the failure reaches the screen open now")
+        assertTrue(card.mayHaveRun)
+        assertEquals(0, card.seen, "a baseline from the conversation the first screen had read")
+
+        actions.sendFails = null
+        actions.answer = Conversation(listOf(turn("t1", "hello"), turn("t2", "ship it")))
+        again.load().join()
+        runCurrent()
+        assertNull(again.state.value.notSent, "the read shows it landed after all")
+    }
+
     @Test
     fun a_send_that_completes_after_leaving_the_screen_still_lands() = runTest {
         val drafts = DraftMemory()
@@ -5798,6 +5870,92 @@ class SessionViewModelTest {
         vm.send().join()
         runCurrent()
         assertTrue(ids[2] != ids[0], "new words are a new send")
+    }
+
+    /**
+     * Review w32-4: a lost queue answer that the read shows landed is done
+     * with its id, and a row with the same words that was already waiting
+     * does not count as it landing.
+     */
+    @Test
+    fun a_queued_prompt_confirmed_by_a_new_row_frees_its_id_and_an_old_twin_confirms_nothing() = runTest {
+        val fake = FakeActions()
+        val ids = mutableListOf<String>()
+        var keep = true
+        val actions = object : SessionActions by fake {
+            override suspend fun queuePrompt(sessionId: Long, prompt: String, timing: SendLaterTiming, clientMsgId: String): QueuePromptResult {
+                ids += clientMsgId
+                if (keep) fake.queuePrompt(sessionId, prompt, timing)
+                throw HubError.Tool("E_SSH_TIMEOUT", "timed out")
+            }
+        }
+        val fleet = FakeFleetState(listOf(row(status = "working")), tools = setOf("queue_prompt", "queued_prompts"))
+        fleet.capabilities.value = fleet.capabilities.value.copy(params = mapOf("queue_prompt" to setOf("session_id", "prompt", "client_msg_id")))
+        val vm = SessionViewModel(ID, fleet, actions, backgroundScope, queueWhileWorking = true)
+        runCurrent()
+        vm.onDraftChange("continue")
+        vm.send().join()
+        runCurrent()
+        assertEquals("", vm.state.value.draft, "the read shows it waiting")
+        assertEquals(1, vm.state.value.queued.size)
+
+        // The same words again while the first still waits: a new prompt, and
+        // the old twin in the list is not this one landing.
+        keep = false
+        vm.onDraftChange("continue")
+        vm.send().join()
+        runCurrent()
+        assertEquals(2, ids.size)
+        assertTrue(ids[1] != ids[0], "a new prompt under a new id, not a replay of the first")
+        assertEquals("continue", vm.state.value.draft, "nothing new waits: back in the box")
+    }
+
+    /** Review w38-4: a chip or command whose answer was lost goes out again under the same id. */
+    @Test
+    fun a_quick_reply_tapped_again_after_a_lost_answer_reuses_its_send_id() = runTest {
+        val actions = FakeActions()
+        val vm = SessionViewModel(ID, FakeFleetState(listOf(row(status = "idle"))), actions, backgroundScope)
+        runCurrent()
+        actions.sendFails = HubError.Transport(IllegalStateException("connection reset"))
+        vm.sendQuick("continue").join()
+        runCurrent()
+        actions.sendFails = null
+        vm.sendQuick("continue").join()
+        runCurrent()
+        assertEquals(2, actions.sentIds.size)
+        assertEquals(actions.sentIds[0], actions.sentIds[1], "the hub replays the first rather than typing it twice")
+
+        vm.sendQuick("continue").join()
+        runCurrent()
+        assertTrue(actions.sentIds[2] != actions.sentIds[0], "after a send that landed, the same words are a new send")
+
+        // A refusal ran nothing: the next tap is its own send.
+        actions.sendFails = HubError.Tool("E_INVALID", "no")
+        vm.sendCommand("/compact").join()
+        runCurrent()
+        actions.sendFails = null
+        vm.sendCommand("/compact").join()
+        runCurrent()
+        assertTrue(actions.sentIds[4] != actions.sentIds[3])
+    }
+
+    /** Review w38-5: a full-screen line leaves the field only once the hub took it. */
+    @Test
+    fun a_full_screen_line_is_cleared_only_when_the_hub_took_it() = runTest {
+        val actions = FakeActions()
+        val vm = SessionViewModel(ID, FakeFleetState(listOf(row(status = "idle"))), actions, backgroundScope)
+        runCurrent()
+        var accepted = 0
+        actions.sendFails = HubError.Tool("E_INVALID", "no")
+        vm.sendLine("y") { accepted++ }.join()
+        runCurrent()
+        assertEquals(0, accepted, "refused: the line stays")
+        assertTrue(vm.state.value.error != null, "and the reason is on the state the full screen draws")
+        actions.sendFails = null
+        vm.sendLine("y") { accepted++ }.join()
+        runCurrent()
+        assertEquals(1, accepted)
+        assertTrue(agentLineMaySend(vm.state.value))
     }
 
     /** Review w54-4: Send later pressed again after a lost answer repeats the first call: its id and its time. */
