@@ -1,6 +1,7 @@
 package dev.claudefleet.mobile.ui
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.height
@@ -28,7 +29,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -667,9 +670,21 @@ private fun SplitCell(line: CodeLine?, number: Int?, gutter: Int, onLongPress: (
     Surface(
         color = bg,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        // Which side this is, in words: the colour and the column are all
+        // that say it otherwise. And a hold only, with no click that does
+        // nothing for TalkBack to offer (review 12-08 w43-7).
         modifier = modifier.fillMaxHeight().then(
-            if (line != null && onLongPress != null) {
-                Modifier.combinedClickable(onClick = {}, onLongClick = { onLongPress(line) }, onLongClickLabel = "Ask about this line")
+            if (line != null) {
+                Modifier.semantics {
+                    contentDescription = splitCellWords(line, number)
+                    if (onLongPress != null) onLongClick(label = "Ask about this line") { onLongPress(line); true }
+                }.then(
+                    if (onLongPress != null) {
+                        Modifier.pointerInput(line, onLongPress) { detectTapGestures(onLongPress = { onLongPress(line) }) }
+                    } else {
+                        Modifier
+                    },
+                )
             } else {
                 Modifier
             },
@@ -693,6 +708,17 @@ private fun SplitCell(line: CodeLine?, number: Int?, gutter: Int, onLongPress: (
             )
         }
     }
+}
+
+/** "Removed, line 12: val a = 1" for a split-diff cell: its side, its line number and its text. */
+internal fun splitCellWords(line: CodeLine, number: Int?): String {
+    val side = when (line.kind) {
+        LineKind.Added -> "Added"
+        LineKind.Removed -> "Removed"
+        else -> "Unchanged"
+    }
+    val text = if (line.kind == LineKind.Plain) line.text.removePrefix(" ") else line.text.drop(1)
+    return side + (number?.let { ", line $it" } ?: "") + ": " + text.ifBlank { "blank" }
 }
 
 const val SPLIT_DIFF_TAG = "repo.diff.split"

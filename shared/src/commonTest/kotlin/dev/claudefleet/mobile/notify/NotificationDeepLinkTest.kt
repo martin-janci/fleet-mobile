@@ -18,7 +18,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 private class PairedSecrets(private val hub: String) : Secrets {
     override suspend fun read(): Credentials? = Credentials(hub, "tok", "phone", "full")
@@ -91,6 +97,53 @@ class NotificationDeepLinkTest {
         assertEquals(42L, c.consumeOpenSession(), "Retry lands on the session, as Open log does")
         assertEquals(42L, c.consumeRetrySession())
         assertNull(c.consumeRetrySession(), "taken exactly once")
+    }
+
+    /**
+     * Review w46-1: the Retry's work outlives its own consume. The old effect
+     * was keyed on the parked id, so taking it cancelled the work at its
+     * first suspension (the fresh re-read) and nothing was ever sent.
+     */
+    @Test
+    fun a_retry_tap_finishes_its_work_after_the_parked_id_is_taken() = runTest {
+        val c = container()
+        val reread = CompletableDeferred<Unit>()
+        val sent = mutableListOf<Long>()
+        val taps = launch { c.takeRetryTaps { id -> reread.await(); sent += id } }
+        c.onRetrySession(42)
+        runCurrent()
+        assertNull(c.retrySession.value, "taken")
+        assertTrue(sent.isEmpty(), "still re-reading")
+        reread.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(42L), sent, "the retry ran through the id going null")
+        c.onRetrySession(43)
+        runCurrent()
+        assertEquals(listOf(42L, 43L), sent, "a later tap is taken too")
+        taps.cancel()
+    }
+
+    /** Review w46-1: a note for a session waits a short while for its screen, never hours. */
+    @Test
+    fun a_session_note_is_dropped_once_it_is_stale() {
+        val clock = TestTimeSource()
+        val c = AppContainer(
+            secrets = NoSecrets(),
+            prefs = FakePrefs(),
+            http = HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }),
+            appVersion = "test",
+            noteClock = clock,
+        )
+        val note = dev.claudefleet.mobile.ui.Friendly("Nothing was sent", "b", isError = false)
+        c.noteForSession(42, note)
+        assertNull(c.consumeSessionNote(7), "another session's screen does not take it")
+        clock += 30.seconds
+        assertEquals(note, c.consumeSessionNote(42))
+        assertNull(c.consumeSessionNote(42), "once")
+        c.noteForSession(42, note)
+        clock += 1.hours
+        assertNull(c.consumeSessionNote(42), "an hour later it is out of context")
+        assertNull(c.sessionNote.value, "and gone")
     }
 
     /** MobileControl: a mission's Review grant opens that mission, once; a new pairing drops it. */

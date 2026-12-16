@@ -19,7 +19,29 @@ data class OperatorStatus(
     val fallback: String? = null,
     /** The host and login a person chose for Control (`operator_login`); null = Automatic, and from an older hub. */
     val pinned: PinnedLogin? = null,
+    /** The login Control runs under now and how its account stands; null without a session, and from an older hub. */
+    val account: OperatorAccount? = null,
 )
+
+/**
+ * Where Control runs now (`operator_status.account`, `operator_login`'s
+ * `current`): a pin is a preference, so this can differ from it (review
+ * w16-4). [state] is the hub's word: `ok`, `near_limit`, `limit`,
+ * `signed_out`, `unknown`; a word this build does not know reads as fine.
+ */
+@Serializable
+data class OperatorAccount(
+    @SerialName("host_alias") val hostAlias: String = "",
+    val profile: String? = null,
+    val email: String? = null,
+    @SerialName("used_pct") val usedPct: Double? = null,
+    val state: String = "",
+    /** "Paused · limit" / "signed out" / "near its limit": the hub's words for [state]. */
+    val label: String? = null,
+) {
+    /** Control cannot take a turn under this login: at its limit, or signed out. */
+    val stopped: Boolean get() = state == "limit" || state == "signed_out"
+}
 
 /** A host and a login on it; [profile] null = the host's own login. */
 @Serializable
@@ -54,6 +76,14 @@ data class LoginUnavailable(
 @Serializable
 data class OperatorLoginView(
     val pinned: PinnedLogin? = null,
+    /** Where Control runs now; null without a session. */
+    val current: OperatorAccount? = null,
+    /**
+     * Whether this device may call `set` / `auto`. False: the rows are shown
+     * and cannot be chosen. Absent from a hub before the field: true, and a
+     * choice it refuses is said.
+     */
+    @SerialName("can_choose") val canChoose: Boolean = true,
     val choices: List<LoginChoice> = emptyList(),
     val unavailable: List<LoginUnavailable> = emptyList(),
 )

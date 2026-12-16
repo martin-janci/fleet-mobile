@@ -6,6 +6,7 @@ import dev.claudefleet.mobile.net.HubError
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.contentOrNull
 import dev.claudefleet.mobile.model.leftPct
@@ -72,15 +73,23 @@ fun mayHaveRun(t: Throwable): Boolean = when (t) {
     else -> false
 }
 
+/** [friendlyWrite]'s next step for a prompt: the conversation shows whether it landed. */
+const val MAY_HAVE_RUN_PROMPT = "It may have reached the session anyway. Check the conversation before you send it again."
+
+/** [friendlyWrite]'s next step for a Switch account restart whose answer was lost (review w46-5). */
+fun mayHaveRestarted(login: String): String = "It may have restarted under $login. Wait for the row to update before switching again."
+
 /**
  * [friendly] for a write: one that [mayHaveRun] says so, rather than
  * "refused" or "cannot reach the hub", so the person checks before sending it
- * a second time. The hub's own words stay under Details.
+ * a second time. The hub's own words stay under Details. [body] is the next
+ * step for what was written: a prompt's by default; a restart or an approval
+ * passes its own (review w46-5).
  */
-fun friendlyWrite(t: Throwable): Friendly {
+fun friendlyWrite(t: Throwable, body: String = MAY_HAVE_RUN_PROMPT): Friendly {
     val words = friendly(t)
     return if (mayHaveRun(t)) {
-        words.copy(title = "May have gone through", body = "It may have reached the session anyway. Check the conversation before you send it again.")
+        words.copy(title = "May have gone through", body = body)
     } else {
         words
     }
@@ -90,7 +99,6 @@ private fun friendlyWords(t: Throwable): Friendly {
     val raw = explain(t)
     return when (t) {
         is HubError.Tool -> when (t.code) {
-            NO_TRANSCRIPT -> Friendly("Nothing has been said yet", "Send a prompt to start.", isError = false, details = raw)
             // Not only sessions: routines, hosts, tasks, people, trackers and
             // runs are E_NOTFOUND too, so the generic words name none of
             // them; the session screen says "gone" itself ([friendlySession],
@@ -119,11 +127,25 @@ private fun friendlyWords(t: Throwable): Friendly {
             // Add host over SSH that failed: nothing refused it, the hub could
             // not reach the host. ssh's own reason picks the step (review 12-08 w33-4).
             "E_PROBE" -> probeWords(t.details, raw)
+            // The agent's connection dropped or was replaced mid-request
+            // (`registry::lost_mid_request`): `E_AGENT_PROTOCOL` so that it
+            // counts as may-have-run, but no version skew, and "update the
+            // agent" is the wrong advice (review w48-6, the desktop's CONNECTION_LOST).
+            "E_AGENT_PROTOCOL" -> if (connectionLost(t.details)) {
+                Friendly("The connection to the host's agent dropped", "It may have gone through; check before trying again.", isError = true, details = raw)
+            } else {
+                PLAIN.getValue(t.code).let { (title, body) -> Friendly(title, body, isError = true, details = raw) }
+            }
             // Transport and internal failures carry log text, and nothing
             // refused anything: a plain sentence, the text under Details
             // (review w15-3, the desktop's `PLAIN`).
             in PLAIN -> PLAIN.getValue(t.code).let { (title, body) -> Friendly(title, body, isError = true, details = raw) }
-            else -> Friendly("The hub refused that", t.message, isError = true, details = raw)
+            // "Refused" only where the hub said no. Any other code is something
+            // that failed (a shell, git, an upload, a file), and its own
+            // sentence says what; a verdict in front sent people looking for
+            // a permission (review w18-5).
+            in REFUSALS -> Friendly("The hub refused that", t.message, isError = true, details = raw)
+            else -> Friendly("That didn't work", t.message, isError = true, details = raw)
         }
         // Every branch carries `details`, and these four used to carry none —
         // so the four failures a person can do least about were the four with
@@ -171,6 +193,10 @@ private fun friendlyWords(t: Throwable): Friendly {
     }
 }
 
+/** `details.connection_lost`, which the hub sets on an agent connection lost mid-request. */
+private fun connectionLost(details: JsonElement?): Boolean =
+    ((details as? JsonObject)?.get("connection_lost") as? JsonPrimitive)?.booleanOrNull == true
+
 /**
  * The codes whose message is written for logs ("ssh: connect to host … timed
  * out", "database is locked"), in words: the desktop's `PLAIN`
@@ -178,7 +204,8 @@ private fun friendlyWords(t: Throwable): Friendly {
  */
 private val PLAIN: Map<String, Pair<String, String>> = mapOf(
     "E_SSH" to ("Couldn't reach the host over SSH" to "Check that the host is up and reachable from the hub, then try again."),
-    "E_SSH_TIMEOUT" to ("The host took too long to answer over SSH" to "Try again in a moment."),
+    // A blown wall clock, or a connection that dropped mid-run (review w42-2).
+    "E_SSH_TIMEOUT" to ("The SSH connection to the host timed out or dropped" to "Try again in a moment."),
     "E_HOST_OFFLINE" to ("The host is offline" to "It answers again once it is back."),
     "E_AGENT_OFFLINE" to ("The host's agent is offline" to "It answers again once the agent reconnects."),
     "E_AGENT_PROTOCOL" to ("The host's agent answered in a way this version doesn't understand" to "Update the agent or the hub."),
@@ -193,15 +220,34 @@ private val PLAIN: Map<String, Pair<String, String>> = mapOf(
 )
 
 /**
- * [friendly] for the session screen, where a missing thing is the session:
- * `E_NOTFOUND` reads "This session is gone" here and nowhere else (review w15-2).
+ * The codes with which the hub says no to a call it understood: a rule, a
+ * state or a limit stands against it. A code not here is a failure.
  */
-fun friendlySession(t: Throwable): Friendly =
-    if (t is HubError.Tool && t.code == "E_NOTFOUND") {
+private val REFUSALS = setOf(
+    "E_INVALID", "E_VALIDATE", "E_INVALID_STATE", "E_CONFLICT", "E_EXISTS", "E_LOCAL_ONLY", "E_SELF_TARGET",
+    "E_ACCOUNT_FORBIDDEN", "E_UNAUTHORIZED", "E_AMBIGUOUS", "E_LIMIT", "E_BUSY", "E_CI_FAILING", "E_TASK_TERMINAL",
+    "E_WORKTREE_BUSY", "E_BRANCH_CHECKED_OUT", "E_WORKSPACE_LOCKED", "E_REPAIR_REQUIRED", "E_DIRTY", "E_NOT_ALIVE",
+    "E_NOT_RUNNING", "E_PARTICIPANT_UNKNOWN", "E_PARTICIPANT_RETIRED", "E_SAFE_KILL_IN_PROGRESS", "E_UNSUPPORTED",
+    "E_PANE_UNPROVEN", "E_NOT_A_SESSION", "E_MOVE_DIRTY", "E_MOVE_UNPUSHED", "E_MOVE_TOO_LARGE", "E_MOVE_MIDOP",
+    "E_MOVE_TARGET_DIRTY", "E_SYNC_PLAN_STALE",
+)
+
+/**
+ * [friendly] for the session screen, where a missing thing is the session:
+ * `E_NOTFOUND` reads "This session is gone" here and nowhere else (review
+ * w15-2). `E_NO_TRANSCRIPT` likewise: to a conversation read it means nothing
+ * has been said yet; anywhere else (a Move whose source transcript is
+ * missing) it is the failure the hub's sentence says (review w18-6).
+ */
+fun friendlySession(t: Throwable): Friendly = when {
+    t is HubError.Tool && t.code == "E_NOTFOUND" ->
         friendly(t).copy(title = "This session is gone", body = "It was killed or the fleet no longer lists it.")
-    } else {
-        friendly(t)
-    }
+    t is HubError.Tool && t.code == NO_TRANSCRIPT ->
+        Friendly("Nothing has been said yet", "Send a prompt to start.", isError = false, details = explain(t)).also {
+            FleetLog.ring.add(LogLevel.Info, "ui", "${it.title}: ${it.details}")
+        }
+    else -> friendly(t)
+}
 
 private fun JsonElement?.field(name: String): JsonPrimitive? = ((this as? JsonObject)?.get(name) as? JsonPrimitive)
 

@@ -2,6 +2,8 @@
 
 package dev.claudefleet.mobile.ui
 
+import dev.claudefleet.mobile.data.ConnectionStatus
+import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.model.AccountLimit
 import dev.claudefleet.mobile.model.Attention
 import dev.claudefleet.mobile.model.Headroom
@@ -12,6 +14,9 @@ import dev.claudefleet.mobile.model.personWait
 import dev.claudefleet.mobile.model.PendingInput
 import dev.claudefleet.mobile.model.SessionRow
 import dev.claudefleet.mobile.net.HubError
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -39,8 +44,11 @@ private class FakeInbox(
         return headroom
     }
 
+    var restartFails: Throwable? = null
+
     override suspend fun restartUnder(sessionId: Long, profile: String) {
         calls += "restart $sessionId $profile"
+        restartFails?.let { throw it }
     }
 }
 
@@ -61,6 +69,24 @@ private fun paused(id: Long = 2) = SessionRow(
     accountUuid = "acct-a",
     attention = Attention("account_limit", since = 20, state = "blocked"),
 )
+
+/** The rows kept from before the app went away, and the rows a re-list answers. */
+private class StaleFleet(kept: List<SessionRow>, private val fresh: List<SessionRow>, var failRefresh: Boolean = false) : FleetState {
+    override val sessions = MutableStateFlow(kept)
+    override val hosts = MutableStateFlow(emptyList<dev.claudefleet.mobile.model.HostRow>())
+    override val projects = MutableStateFlow(emptyList<dev.claudefleet.mobile.model.ProjectRow>())
+    override val status = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Offline("stopped"))
+    override val hubVersion = MutableStateFlow<String?>(null)
+    override val sessionChanges = emptyFlow<Long>()
+    override val clockSkewSeconds = MutableStateFlow(0L)
+    var refreshes = 0
+
+    override suspend fun refresh() {
+        refreshes += 1
+        if (failRefresh) throw IllegalStateException("down")
+        sessions.value = fresh
+    }
+}
 
 /** Gap plan G5.4 (board MobileNav): the Inbox's rows carry their fix. */
 class InboxViewModelTest {
@@ -299,6 +325,27 @@ class InboxViewModelTest {
         assertEquals("Resumed under work (m.janci).", vm.state.value.notices[2L])
     }
 
+    /** Review w39-2: a restart whose answer was lost may have happened; it says so and offers no second restart. */
+    @Test
+    fun a_lost_switch_answer_may_have_restarted_and_takes_the_proposal_away() = runTest {
+        val other = HostLogin(profile = "work", accountUuid = "acct-b", usedPct = 12.0)
+        val hub = FakeInbox(headroom = Headroom(pauseAtPct = 95.0, logins = listOf(HostLogin(accountUuid = "acct-a", usedPct = 100.0), other)))
+        val vm = InboxViewModel(hub, this, canWrite = true)
+        vm.proposeSwitch(paused(), switchAvailable = true); runCurrent()
+        hub.restartFails = HubError.Transport(RuntimeException("connection reset"))
+        vm.confirmSwitch(paused(), switchAvailable = true); runCurrent()
+        assertTrue(vm.state.value.notices[2L].orEmpty().contains("may have", ignoreCase = true), vm.state.value.notices[2L])
+        assertTrue(vm.state.value.notices[2L].orEmpty().contains("may have restarted under"), "a restart's words, nothing to send again (w46-5)")
+        assertNull(vm.state.value.switchTargets[2L])
+        assertNull(vm.confirmSwitch(paused(), switchAvailable = true), "no second restart without a fresh first tap")
+
+        // A refusal ran nothing: the proposal stays for another try.
+        vm.proposeSwitch(paused(), switchAvailable = true); runCurrent()
+        hub.restartFails = HubError.Tool("E_INVALID_STATE", "no")
+        vm.confirmSwitch(paused(), switchAvailable = true); runCurrent()
+        assertEquals(other, vm.state.value.switchTargets[2L])
+    }
+
     @Test
     fun switch_account_with_nowhere_to_go_says_so_and_cancel_puts_it_away() = runTest {
         val hub = FakeInbox(headroom = Headroom(pauseAtPct = 95.0, logins = listOf(HostLogin(accountUuid = "acct-a", usedPct = 100.0))))
@@ -355,5 +402,28 @@ class InboxViewModelTest {
         assertEquals(listOf(6L), missionWaits(listOf(edited, quiet)).map { it.id })
         assertEquals(edited.waitingOn, edited.personWait)
         assertNull(quiet.personWait)
+    }
+
+    /** Review w39-1: a notification's Retry judges a row read after the tap, not the snapshot kept through the background. */
+    @Test
+    fun a_notification_retry_waits_for_the_stream_and_judges_a_fresh_read() = runTest {
+        val stillWorking = failed().copy(claudeStatus = "working", attention = null)
+        val fleet = StaleFleet(kept = listOf(failed()), fresh = listOf(stillWorking))
+        val read = async { freshRowAfterTap(fleet, 1) }
+        runCurrent()
+        assertFalse(read.isCompleted, "waits while the stream is down")
+        assertEquals(0, fleet.refreshes)
+        fleet.status.value = ConnectionStatus.Connected("1.0")
+        runCurrent()
+        assertEquals(1, fleet.refreshes)
+        val row = read.await()
+        assertEquals("working", row?.claudeStatus, "the fresh row, not the kept failed one")
+        assertNull(inboxRowActions(row!!, canWrite = true, switchAvailable = false, limit = null).retryPrompt)
+        assertFalse(retryTapSentNothing(row).isError)
+
+        val down = StaleFleet(kept = listOf(failed()), fresh = listOf(failed()), failRefresh = true)
+        down.status.value = ConnectionStatus.Connected("1.0")
+        assertNull(freshRowAfterTap(down, 1), "a failed read judges nothing")
+        assertTrue(retryTapSentNothing(null).body.contains("not sent"))
     }
 }

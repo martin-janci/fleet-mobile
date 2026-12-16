@@ -19,11 +19,34 @@ class FriendlyTest {
     }
 
     @Test
-    fun no_transcript_is_not_an_error() {
-        val f = friendly(HubError.Tool("E_NO_TRANSCRIPT", "no transcript for claude session 0b63c561-66fd on htz"))
+    fun no_transcript_is_not_an_error_to_a_conversation_read() {
+        val f = friendlySession(HubError.Tool("E_NO_TRANSCRIPT", "no transcript for claude session 0b63c561-66fd on htz"))
         assertFalse(f.isError)
         assertEquals("Nothing has been said yet", f.title)
         assertFalse("0b63c561" in f.body, "the UUID never reaches the summary line")
+    }
+
+    /** Review w18-6: a Move whose source transcript is missing failed, and says so in the hub's words. */
+    @Test
+    fun no_transcript_is_an_error_everywhere_else() {
+        val f = friendly(HubError.Tool("E_NO_TRANSCRIPT", "no transcript to move for claude session 0b63 on htz"))
+        assertTrue(f.isError)
+        assertEquals("That didn't work", f.title)
+        assertEquals("no transcript to move for claude session 0b63 on htz", f.body)
+    }
+
+    /** Review w18-5: a failure the phone has no row for is not "refused"; a refusal still is. */
+    @Test
+    fun only_a_refusal_is_titled_refused() {
+        for (code in listOf("E_SHELL", "E_REPO", "E_GIT", "E_GIT_SETUP", "E_UPLOAD", "E_IO", "E_HOST_WRITE", "E_WORKTREE_REMOVE", "E_NO_WORKTREE")) {
+            val f = friendly(HubError.Tool(code, "worktree remove failed: busy"))
+            assertEquals("That didn't work", f.title, code)
+            assertEquals("worktree remove failed: busy", f.body, code)
+            assertTrue(f.isError, code)
+        }
+        for (code in listOf("E_INVALID", "E_VALIDATE", "E_INVALID_STATE", "E_CONFLICT", "E_EXISTS", "E_LOCAL_ONLY", "E_SELF_TARGET", "E_ACCOUNT_FORBIDDEN")) {
+            assertEquals("The hub refused that", friendly(HubError.Tool(code, "no")).title, code)
+        }
     }
 
     @Test
@@ -192,5 +215,26 @@ class FriendlyTest {
             "The hub answered oddly: HTTP 502",
             Friendly("The hub answered oddly", "The hub's reply is under Details.", isError = true, details = "HTTP 502").line(),
         )
+    }
+
+    /** Review w48-6: an agent connection lost mid-request is not a version skew. */
+    @Test
+    fun an_agent_connection_lost_mid_request_is_not_called_a_version_skew() {
+        val lost = friendly(HubError.Tool("E_AGENT_PROTOCOL", "agent on htz disconnected mid-request", buildJsonObject { put("connection_lost", true) }))
+        assertEquals("The connection to the host's agent dropped", lost.title)
+        assertFalse("Update" in lost.body)
+        assertTrue(lost.details!!.contains("disconnected mid-request"))
+        assertTrue(mayHaveRun(HubError.Tool("E_AGENT_PROTOCOL", "x", buildJsonObject { put("connection_lost", true) })))
+        val skew = friendly(HubError.Tool("E_AGENT_PROTOCOL", "unknown frame"))
+        assertTrue("Update" in skew.body, "a real protocol mismatch keeps its advice")
+    }
+
+    /** Review w46-5: a restart or an approval whose answer was lost says its own next step, not a prompt's. */
+    @Test
+    fun a_write_names_its_own_next_step_when_it_may_have_run() {
+        val lost = HubError.Tool("E_TIMEOUT", "x")
+        assertEquals(MAY_HAVE_RUN_PROMPT, friendlyWrite(lost).body)
+        assertEquals("Wait.", friendlyWrite(lost, body = "Wait.").body)
+        assertEquals("no", friendlyWrite(HubError.Tool("E_INVALID", "no"), body = "Wait.").body, "a refusal keeps the hub's words")
     }
 }

@@ -8,6 +8,8 @@ import dev.claudefleet.mobile.model.AccountBlocks
 import dev.claudefleet.mobile.model.AccountUsageSnapshot
 import dev.claudefleet.mobile.model.blocks
 import dev.claudefleet.mobile.model.HostRow
+import dev.claudefleet.mobile.model.LoadLimits
+import dev.claudefleet.mobile.model.loadLimitsOf
 import dev.claudefleet.mobile.model.MyAccess
 import dev.claudefleet.mobile.model.OrgDirectory
 import dev.claudefleet.mobile.model.ProjectRow
@@ -150,6 +152,9 @@ class FleetRepository(
     // Starts empty rather than from a cache: see the "no cold-start cache"
     // deviation in the design appendix — the app's one persistence seam is
     // sized for a credential, not fleet data.
+    private val _loadLimits = MutableStateFlow(LoadLimits())
+    override val loadLimits: StateFlow<LoadLimits> = _loadLimits.asStateFlow()
+
     private val _sessions = MutableStateFlow<List<SessionRow>>(emptyList())
     override val sessions: StateFlow<List<SessionRow>> = _sessions.asStateFlow()
 
@@ -734,6 +739,7 @@ class FleetRepository(
                 // org-bound device, an older hub): no matrix is this hub's,
                 // so one read under another pairing is dropped (review w41-3).
                 settingsRead?.cancel()
+                _loadLimits.value = LoadLimits()
                 onFleetSettings(emptyMap())
             }
             myWorkRead?.cancel()
@@ -814,6 +820,8 @@ class FleetRepository(
                 // Keep what the last read found: a blip is not "no matrix".
                 return@launch
             }
+            // The fleet's `health.*` limits, for every host's load (review 12-08 w54-5).
+            _loadLimits.value = loadLimitsOf(values)
             onFleetSettings(values)
         }
     }

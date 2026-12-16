@@ -2744,6 +2744,9 @@ class HubClient(
      * start from the phone reaches Claude with the ticket too (review 12-08
      * w54-1). The phone never edits the brief. [planFirst], when given, is
      * the Plan first paragraph the hub puts under the brief in one prompt.
+     * [withBrief] false asks for no brief: a Plan first start on a hub from
+     * before `plan_first`, where the paragraph goes as the first message and
+     * a brief typed before it would start the work unplanned (review w10-6).
      */
     suspend fun startWork(
         key: String,
@@ -2751,6 +2754,7 @@ class HubClient(
         projectId: Long? = null,
         worktree: String? = null,
         planFirst: String? = null,
+        withBrief: Boolean = true,
     ): SessionRow =
         call(
             "work_link",
@@ -2758,7 +2762,7 @@ class HubClient(
                 put("action", "start")
                 put("key", key)
                 put("host_alias", hostAlias)
-                put("with_brief", true)
+                if (withBrief) put("with_brief", true)
                 planFirst?.takeIf { it.isNotBlank() }?.let { put("plan_first", it) }
                 projectId?.let { put("project_id", it) }
                 // The person's own branch name; absent, the hub names it from the ticket.

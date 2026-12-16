@@ -825,9 +825,15 @@ class TaskViewModel(
                 throw e
             } catch (t: Throwable) {
                 if (t is HubError.Tool && t.isUnknownAction()) fleet.actionMissing(WORK_LINK, action)
-                val why = friendlyWorkWrite(t)
+                val unknown = mayHaveRun(t)
+                val why = friendlyWorkWrite(t).let {
+                    // A comment has no request id: sent again, it posts twice, to the tracker too (reviews w29-8, w39-4).
+                    if (unknown && action == COMMENT) it.copy(body = "It may have been posted anyway. Check the comments before you send it again.") else it
+                }
                 onFailure(why)
                 local.update { it.copy(error = why, conflict = t.isConflict()) }
+                // The task as the hub has it now says whether it landed.
+                if (unknown && scope.isActive) scope.launch { load() }
             } finally {
                 local.update { it.copy(busy = false) }
             }
@@ -995,7 +1001,9 @@ internal fun promotionLine(p: PromotionView): String? {
     return when (p.state) {
         // A try already failed (r2 w07-3): the hub serves its error while it
         // retries, so a promotion stuck for hours does not read as just sent.
-        "pending" -> p.error?.takeIf { it.isNotBlank() }?.let { "Still trying to create the ticket in $where: $it" } ?: "Creating the ticket in $where…"
+        // The hub's in-flight marker (`sending`) is no failure (review w29-6).
+        "pending" -> p.error?.takeIf { it.isNotBlank() && it != "sending" }?.let { "Still trying to create the ticket in $where: $it" } ?: "Creating the ticket in $where…"
+        "sending" -> "Creating the ticket in $where…"
         "failed" -> "Not created in $where: ${p.error ?: "the tracker refused it"}"
         else -> null
     }

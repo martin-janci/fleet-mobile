@@ -4,6 +4,7 @@ import dev.claudefleet.mobile.data.FleetState
 import dev.claudefleet.mobile.data.HostActions
 import dev.claudefleet.mobile.model.HostCheck
 import dev.claudefleet.mobile.model.HostRow
+import dev.claudefleet.mobile.model.LoadLimits
 import dev.claudefleet.mobile.model.LostCandidate
 import dev.claudefleet.mobile.model.RestoreReport
 import dev.claudefleet.mobile.model.describeLoginConflict
@@ -24,6 +25,8 @@ data class HostDetailUiState(
     /** The host whose sheet is open, or null when none is. */
     val alias: String? = null,
     val host: HostRow? = null,
+    /** The fleet's `health.*` limits [host]'s load is judged against. */
+    val limits: LoadLimits = LoadLimits(),
     val sessionCount: Int = 0,
     val canProbe: Boolean = false,
     val canRestore: Boolean = false,
@@ -156,10 +159,11 @@ class HostDetailViewModel(
         }
     }
 
-    val state: StateFlow<HostDetailUiState> = combine(local, fleet.hosts, fleet.sessions, fleet.capabilities, back) { l, hosts, rows, caps, b ->
+    val state: StateFlow<HostDetailUiState> = combine(local, fleet.hosts.combine(fleet.loadLimits, ::Pair), fleet.sessions, fleet.capabilities, back) { l, (hosts, limits), rows, caps, b ->
         HostDetailUiState(
             alias = l.alias,
             host = hosts.firstOrNull { it.alias == l.alias },
+            limits = limits,
             sessionCount = rows.count { it.hostAlias == l.alias },
             canProbe = caps.probeHost,
             canRestore = canWrite && caps.restoreSessions,

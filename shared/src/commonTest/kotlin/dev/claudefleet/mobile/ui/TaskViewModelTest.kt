@@ -886,6 +886,8 @@ class TaskViewModelTest {
             "Still trying to create the ticket in Acme Jira: rate limited",
             promotionLine(PromotionView(state = "pending", tracker = "Acme Jira", error = "rate limited")),
         )
+        // Review w29-6: the hub's in-flight marker is not a reason.
+        assertEquals("Creating the ticket in Acme Jira…", promotionLine(PromotionView(state = "pending", tracker = "Acme Jira", error = "sending")))
     }
 
     // ---- comments (claude-fleet `work_link comment`, the task page's Comments tab) ----
@@ -926,6 +928,24 @@ class TaskViewModelTest {
         val ro = taskVm(actions = FakeWorkActions().apply { taskAnswer = local }, canWrite = false)
         runCurrent()
         assertFalse(ro.state.value.canComment)
+    }
+
+    /** Reviews w29-8, w39-4: a comment whose answer was lost may be posted; it says so and reads the task again. */
+    @Test
+    fun a_comment_whose_answer_was_lost_says_it_may_be_posted_and_reads_the_task_again() = runTest {
+        val actions = FakeWorkActions().apply {
+            taskAnswer = local
+            failWrite = HubError.Transport(IllegalStateException("connection reset"))
+        }
+        val vm = taskVm(actions = actions)
+        runCurrent()
+        val before = actions.taskCalls
+        vm.setCommentDraft("Blocked on the DB migration")
+        vm.comment()
+        runCurrent()
+        assertEquals("May have gone through", vm.state.value.error?.title)
+        assertTrue(vm.state.value.error?.body.orEmpty().contains("Check the comments"))
+        assertEquals(before + 1, actions.taskCalls, "the re-read shows whether it landed")
     }
 
     /**
@@ -1148,6 +1168,15 @@ class TaskViewModelTest {
             "Sent to Acme Jira",
             dev.claudefleet.mobile.model.commentPostLine(dev.claudefleet.mobile.model.CommentPost(state = "done"), "Acme Jira"),
         )
+        // Review w29-6: the hub's in-flight marker is "Sending…", not a retry reason.
+        val inFlight = dev.claudefleet.mobile.model.CommentPost(state = "pending", error = "sending")
+        assertEquals("Sending…", dev.claudefleet.mobile.model.commentPostLine(inFlight, "Acme Jira"))
+        assertTrue(dev.claudefleet.mobile.model.commentPostSending(inFlight))
+        assertEquals(
+            "Sending… (retrying: 502)",
+            dev.claudefleet.mobile.model.commentPostLine(dev.claudefleet.mobile.model.CommentPost(state = "pending", error = "502"), "Acme Jira"),
+        )
+        assertFalse(dev.claudefleet.mobile.model.commentPostSending(dev.claudefleet.mobile.model.CommentPost(state = "pending", error = "502")))
     }
 
     // ---- the AI check on done (claude-fleet work-graph.md, *AI check on done*) ----

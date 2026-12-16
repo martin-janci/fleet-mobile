@@ -25,6 +25,7 @@ import dev.claudefleet.mobile.model.TaskComment
 import dev.claudefleet.mobile.model.TrackerCommentRow
 import dev.claudefleet.mobile.model.commentAuthor
 import dev.claudefleet.mobile.model.commentPostLine
+import dev.claudefleet.mobile.model.commentPostSending
 import dev.claudefleet.mobile.model.relativeAgo
 
 /** One line of the Comments timeline: fleet's own, or the tracker's. */
@@ -130,7 +131,9 @@ internal fun TaskCommentsBlock(state: TaskUiState, handlers: TaskHandlers, nowSe
             title = { Text("Delete your comment?") },
             text = {
                 Text(
-                    if (c.trackerPost?.state == "pending") "It is removed from fleet and not sent to ${state.commentsTracker ?: "the tracker"}."
+                    // One already on its way is not stopped by the delete (review w29-6).
+                    if (commentPostSending(c.trackerPost)) "It is removed from fleet. It may already be on ${state.commentsTracker ?: "the tracker"}; it stays there."
+                    else if (c.trackerPost?.state == "pending") "It is removed from fleet and not sent to ${state.commentsTracker ?: "the tracker"}."
                     else if (c.trackerPost?.state == "done") "It is removed from fleet; the copy on ${state.commentsTracker ?: "the tracker"} stays."
                     else "It is removed from fleet.",
                 )

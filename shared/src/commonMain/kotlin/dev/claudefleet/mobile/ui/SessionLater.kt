@@ -199,13 +199,13 @@ fun sendLaterChoices(at: Boolean, afterLimit: Boolean, hasAccount: Boolean): Lis
     if (at) add(SendLaterWhen.At)
 }
 
-/** "9", "09:30", "9.30" or "21:05" as (hour, minute); null for anything else. */
-fun parseClock(text: String): Pair<Int, Int>? {
-    val m = Regex("""^\s*(\d{1,2})(?:[:.](\d{2}))?\s*$""").find(text) ?: return null
-    val h = m.groupValues[1].toInt()
-    val min = m.groupValues[2].ifEmpty { "0" }.toInt()
-    return if (h in 0..23 && min in 0..59) h to min else null
-}
+/**
+ * "9", "09:30", "9.30", "0930" or "21:05" as (hour, minute); null for anything
+ * else. The one parser, quiet hours' (`notify.parseClock`): the field opens
+ * the number pad, which on iOS has neither `:` nor `.` (review w10-4).
+ */
+fun parseClock(text: String): Pair<Int, Int>? =
+    dev.claudefleet.mobile.notify.parseClock(text)?.let { it / 60 to it % 60 }
 
 private const val DAY_S = 86_400L
 
@@ -371,7 +371,7 @@ internal fun SendLaterSheet(
                     value = clock,
                     onValueChange = { clock = it },
                     singleLine = true,
-                    label = { Text("Time (HH:MM)") },
+                    label = { Text("Time (0930 or 9:30)") },
                     isError = clock.isNotBlank() && parseClock(clock) == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag(SEND_LATER_AT_TAG),
